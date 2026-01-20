@@ -1,0 +1,68 @@
+version: '3.8'
+
+services:
+  reporting-service:
+    build: .
+    ports:
+      - "3008:3008"
+      - "9090:9090"  # Metrics port
+    environment:
+      - NODE_ENV=development
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=reporting_service_db
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - RABBITMQ_URL=amqp://rabbitmq:5672
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+    depends_on:
+      - postgres
+      - rabbitmq
+      - consul
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - reporting-network
+
+  postgres:
+    image: postgres:13-alpine
+    environment:
+      - POSTGRES_DB=reporting_service_db
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - reporting-network
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      - RABBITMQ_DEFAULT_USER=admin
+      - RABBITMQ_DEFAULT_PASS=password
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - reporting-network
+
+  consul:
+    image: consul:1.15-alpine
+    ports:
+      - "8500:8500"
+    command: consul agent -dev -client=0.0.0.0
+    networks:
+      - reporting-network
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  reporting-network:
+    driver: bridge

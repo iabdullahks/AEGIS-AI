@@ -1,0 +1,486 @@
+---
+# Service Account for Microservices
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: microservice-sa
+  namespace: verifywise-dev
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: microservice-sa
+  namespace: verifywise-staging
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: microservice-sa
+  namespace: verifywise-prod
+---
+# Service Account for Infrastructure Services (API Gateway, Event Bus, etc.)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infrastructure-sa
+  namespace: verifywise-dev
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infrastructure-sa
+  namespace: verifywise-staging
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infrastructure-sa
+  namespace: verifywise-prod
+---
+# Service Account for Monitoring
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: monitoring-sa
+  namespace: verifywise-dev
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: monitoring-sa
+  namespace: verifywise-staging
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: monitoring-sa
+  namespace: verifywise-prod
+---
+# Service Account for CI/CD
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cicd-sa
+  namespace: verifywise-dev
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cicd-sa
+  namespace: verifywise-staging
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cicd-sa
+  namespace: verifywise-prod
+---
+# Role for Microservices - Basic permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: microservice-role
+  namespace: verifywise-dev
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: microservice-role
+  namespace: verifywise-staging
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: microservice-role
+  namespace: verifywise-prod
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+---
+# Role for Infrastructure Services - Elevated permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: infrastructure-role
+  namespace: verifywise-dev
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "networkpolicies"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: infrastructure-role
+  namespace: verifywise-staging
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "networkpolicies"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: infrastructure-role
+  namespace: verifywise-prod
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "networkpolicies"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+# Role for Monitoring - Read-only access
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-role
+  namespace: verifywise-dev
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-role
+  namespace: verifywise-staging
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-role
+  namespace: verifywise-prod
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get", "list"]
+---
+# Role for CI/CD - Deployment permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cicd-role
+  namespace: verifywise-dev
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cicd-role
+  namespace: verifywise-staging
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cicd-role
+  namespace: verifywise-prod
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "pods"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+# Note: Production CI/CD has no delete permissions for safety
+---
+# RoleBindings for Development
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: microservice-rolebinding
+  namespace: verifywise-dev
+subjects:
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-dev
+roleRef:
+  kind: Role
+  name: microservice-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: infrastructure-rolebinding
+  namespace: verifywise-dev
+subjects:
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-dev
+roleRef:
+  kind: Role
+  name: infrastructure-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-rolebinding
+  namespace: verifywise-dev
+subjects:
+- kind: ServiceAccount
+  name: monitoring-sa
+  namespace: verifywise-dev
+roleRef:
+  kind: Role
+  name: monitoring-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cicd-rolebinding
+  namespace: verifywise-dev
+subjects:
+- kind: ServiceAccount
+  name: cicd-sa
+  namespace: verifywise-dev
+roleRef:
+  kind: Role
+  name: cicd-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# RoleBindings for Staging
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: microservice-rolebinding
+  namespace: verifywise-staging
+subjects:
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-staging
+roleRef:
+  kind: Role
+  name: microservice-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: infrastructure-rolebinding
+  namespace: verifywise-staging
+subjects:
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-staging
+roleRef:
+  kind: Role
+  name: infrastructure-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-rolebinding
+  namespace: verifywise-staging
+subjects:
+- kind: ServiceAccount
+  name: monitoring-sa
+  namespace: verifywise-staging
+roleRef:
+  kind: Role
+  name: monitoring-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cicd-rolebinding
+  namespace: verifywise-staging
+subjects:
+- kind: ServiceAccount
+  name: cicd-sa
+  namespace: verifywise-staging
+roleRef:
+  kind: Role
+  name: cicd-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# RoleBindings for Production
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: microservice-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: microservice-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: infrastructure-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: infrastructure-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: monitoring-sa
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: monitoring-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cicd-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: cicd-sa
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: cicd-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# ClusterRole for cross-namespace service discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: verifywise-service-discovery
+rules:
+- apiGroups: [""]
+  resources: ["services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["namespaces"]
+  verbs: ["get", "list"]
+---
+# ClusterRoleBinding for service discovery (all microservices)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: verifywise-service-discovery-binding
+subjects:
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-dev
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-staging
+- kind: ServiceAccount
+  name: microservice-sa
+  namespace: verifywise-prod
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-dev
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-staging
+- kind: ServiceAccount
+  name: infrastructure-sa
+  namespace: verifywise-prod
+roleRef:
+  kind: ClusterRole
+  name: verifywise-service-discovery
+  apiGroup: rbac.authorization.k8s.io

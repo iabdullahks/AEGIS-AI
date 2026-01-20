@@ -1,0 +1,224 @@
+# Consul Service Registry Deployment
+# This file deploys Consul as the service registry for microservices discovery and health monitoring
+
+---
+# ConfigMap for Consul configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: consul-config
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: service-registry
+data:
+  consul.json: |
+    {
+      "datacenter": "verifywise-dev",
+      "data_dir": "/consul/data",
+      "log_level": "INFO",
+      "server": true,
+      "ui": true,
+      "bootstrap_expect": 1,
+      "client_addr": "0.0.0.0",
+      "bind_addr": "0.0.0.0",
+      "advertise_addr": "{{ GetInterfaceIP \"eth0\" }}",
+      "ports": {
+        "http": 8500,
+        "dns": 8600,
+        "serf_lan": 8301,
+        "serf_wan": 8302,
+        "server": 8300
+      },
+      "connect": {
+        "enabled": true
+      },
+      "telemetry": {
+        "prometheus_retention_time": "60s",
+        "disable_hostname": false
+      },
+      "service": {
+        "name": "consul",
+        "tags": ["service-registry"],
+        "port": 8500
+      }
+    }
+
+---
+# Consul StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: consul
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: service-registry
+spec:
+  serviceName: consul
+  replicas: 1
+  selector:
+    matchLabels:
+      app: consul
+  template:
+    metadata:
+      labels:
+        app: consul
+        component: service-registry
+    spec:
+      containers:
+      - name: consul
+        image: hashicorp/consul:1.17
+        ports:
+        - name: http
+          containerPort: 8500
+          protocol: TCP
+        - name: dns
+          containerPort: 8600
+          protocol: TCP
+        - name: serf-lan
+          containerPort: 8301
+          protocol: TCP
+        - name: serf-wan
+          containerPort: 8302
+          protocol: TCP
+        - name: server
+          containerPort: 8300
+          protocol: TCP
+        env:
+        - name: CONSUL_LOCAL_CONFIG
+          valueFrom:
+            configMapKeyRef:
+              name: consul-config
+              key: consul.json
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        command:
+        - consul
+        - agent
+        - -config-file=/consul/config/consul.json
+        - -client=0.0.0.0
+        - -bind=0.0.0.0
+        volumeMounts:
+        - name: consul-data
+          mountPath: /consul/data
+        - name: consul-config
+          mountPath: /consul/config
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /v1/status/leader
+            port: 8500
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /v1/status/leader
+            port: 8500
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+      volumes:
+      - name: consul-config
+        configMap:
+          name: consul-config
+  volumeClaimTemplates:
+  - metadata:
+      name: consul-data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests:
+          storage: 5Gi
+
+---
+# Consul Service for HTTP API
+apiVersion: v1
+kind: Service
+metadata:
+  name: consul
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: service-registry
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8500
+    targetPort: 8500
+    protocol: TCP
+  - name: dns
+    port: 8600
+    targetPort: 8600
+    protocol: TCP
+  - name: serf-lan
+    port: 8301
+    targetPort: 8301
+    protocol: TCP
+  - name: serf-wan
+    port: 8302
+    targetPort: 8302
+    protocol: TCP
+  - name: server
+    port: 8300
+    targetPort: 8300
+    protocol: TCP
+  selector:
+    app: consul
+
+---
+# Consul UI Service (NodePort for external access)
+apiVersion: v1
+kind: Service
+metadata:
+  name: consul-ui
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: service-registry-ui
+spec:
+  type: NodePort
+  ports:
+  - name: http
+    port: 8500
+    targetPort: 8500
+    nodePort: 30850
+    protocol: TCP
+  selector:
+    app: consul
+
+---
+# ServiceMonitor for Prometheus (if using Prometheus Operator)
+apiVersion: v1
+kind: Service
+metadata:
+  name: consul-metrics
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: service-registry-metrics
+spec:
+  type: ClusterIP
+  ports:
+  - name: metrics
+    port: 8500
+    targetPort: 8500
+    protocol: TCP
+  selector:
+    app: consul

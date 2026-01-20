@@ -1,0 +1,221 @@
+# Production Jaeger Configuration
+# Distributed tracing system for microservices monitoring
+
+---
+# Jaeger Operator CRD
+apiVersion: jaegertracing.io/v1
+kind: Jaeger
+metadata:
+  name: jaeger-production
+  namespace: verifywise-monitoring
+  labels:
+    app: jaeger
+    environment: production
+spec:
+  strategy: production
+  
+  storage:
+    type: elasticsearch
+    elasticsearch:
+      nodeCount: 3
+      redundancyPolicy: SingleRedundancy
+      storage:
+        storageClassName: fast-ssd
+        size: 50Gi
+      resources:
+        requests:
+          memory: "2Gi"
+          cpu: "1000m"
+        limits:
+          memory: "4Gi"
+          cpu: "2000m"
+  
+  collector:
+    replicas: 3
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "500m"
+      limits:
+        memory: "1Gi"
+        cpu: "1000m"
+    config: |
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:14250
+            http:
+              endpoint: 0.0.0.0:14268
+        jaeger:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:14250
+            thrift_http:
+              endpoint: 0.0.0.0:14268
+            thrift_compact:
+              endpoint: 0.0.0.0:6831
+            thrift_binary:
+              endpoint: 0.0.0.0:6832
+      processors:
+        batch:
+          timeout: 1s
+          send_batch_size: 1024
+        memory_limiter:
+          limit_mib: 512
+      exporters:
+        jaeger:
+          endpoint: jaeger-collector:14250
+          tls:
+            insecure: true
+      service:
+        pipelines:
+          traces:
+            receivers: [otlp, jaeger]
+            processors: [memory_limiter, batch]
+            exporters: [jaeger]
+  
+  query:
+    replicas: 2
+    resources:
+      requests:
+        memory: "256Mi"
+        cpu: "250m"
+      limits:
+        memory: "512Mi"
+        cpu: "500m"
+    config: |
+      query:
+        base-path: /
+        log-level: info
+        
+  agent:
+    strategy: DaemonSet
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "256Mi"
+        cpu: "200m"
+    config: |
+      agent:
+        log-level: info
+      reporter:
+        grpc:
+          host-port: jaeger-collector:14250
+        
+  ingester:
+    replicas: 2
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "500m"
+      limits:
+        memory: "1Gi"
+        cpu: "1000m"
+
+---
+# Jaeger Service for external access
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-query-external
+  namespace: verifywise-monitoring
+  labels:
+    app: jaeger
+    component: query
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "16686"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+  - port: 16686
+    targetPort: 16686
+    protocol: TCP
+    name: query
+  - port: 16687
+    targetPort: 16687
+    protocol: TCP
+    name: admin
+  selector:
+    app: jaeger
+    component: query
+
+---
+# ServiceMonitor for Jaeger
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: jaeger-metrics
+  namespace: verifywise-monitoring
+  labels:
+    app: jaeger
+spec:
+  selector:
+    matchLabels:
+      app: jaeger
+  endpoints:
+  - port: admin
+    interval: 30s
+    path: /metrics
+
+---
+# Network Policy for Jaeger
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jaeger-network-policy
+  namespace: verifywise-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: jaeger
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-prod
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-infra
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-data
+    ports:
+    - protocol: TCP
+      port: 14250
+    - protocol: TCP
+      port: 14268
+    - protocol: UDP
+      port: 6831
+    - protocol: UDP
+      port: 6832
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-monitoring
+    ports:
+    - protocol: TCP
+      port: 16686
+    - protocol: TCP
+      port: 16687
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53
+  - to:
+    - podSelector:
+        matchLabels:
+          app: elasticsearch
+    ports:
+    - protocol: TCP
+      port: 9200

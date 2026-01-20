@@ -1,0 +1,233 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-service
+  namespace: verifywise-dev
+  labels:
+    app: reporting-service
+    service: reporting-service
+    version: v1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: reporting-service
+  template:
+    metadata:
+      labels:
+        app: reporting-service
+        service: reporting-service
+        version: v1
+    spec:
+      containers:
+      - name: reporting-service
+        image: verifywise/reporting-service:latest
+        ports:
+        - containerPort: 3008
+          name: http
+        env:
+        - name: NODE_ENV
+          value: "development"
+        - name: PORT
+          value: "3008"
+        - name: SERVICE_NAME
+          value: "reporting-service"
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: db-host
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: db-port
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: db-name
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: reporting-service-secrets
+              key: db-user
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: reporting-service-secrets
+              key: db-password
+        - name: RABBITMQ_URL
+          valueFrom:
+            secretKeyRef:
+              name: reporting-service-secrets
+              key: rabbitmq-url
+        - name: CONSUL_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: consul-host
+        - name: CONSUL_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: consul-port
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: reporting-service-secrets
+              key: jwt-secret
+        - name: AUTH_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: auth-service-url
+        - name: PROJECT_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: project-service-url
+        - name: RISK_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: risk-service-url
+        - name: MODEL_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: model-service-url
+        - name: POLICY_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: policy-service-url
+        - name: EVALUATION_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: evaluation-service-url
+        - name: NOTIFICATION_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: reporting-service-config
+              key: notification-service-url
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3008
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3008
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: logs
+          mountPath: /app/logs
+      volumes:
+      - name: logs
+        emptyDir: {}
+      restartPolicy: Always
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting-service
+  namespace: verifywise-dev
+  labels:
+    app: reporting-service
+    service: reporting-service
+spec:
+  selector:
+    app: reporting-service
+  ports:
+  - name: http
+    port: 3008
+    targetPort: 3008
+    protocol: TCP
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reporting-service-config
+  namespace: verifywise-dev
+data:
+  db-host: "postgres-service"
+  db-port: "5432"
+  db-name: "reporting_db"
+  consul-host: "consul-service"
+  consul-port: "8500"
+  auth-service-url: "http://auth-service:3001"
+  project-service-url: "http://project-service:3002"
+  risk-service-url: "http://risk-service:3003"
+  model-service-url: "http://model-service:3004"
+  policy-service-url: "http://policy-service:3005"
+  evaluation-service-url: "http://evaluation-service:8000"
+  notification-service-url: "http://notification-service:3007"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: reporting-service-secrets
+  namespace: verifywise-dev
+type: Opaque
+data:
+  # Base64 encoded values - replace with actual values
+  db-user: cmVwb3J0aW5nX3VzZXI=  # reporting_user
+  db-password: cmVwb3J0aW5nX3Bhc3M=  # reporting_pass
+  jwt-secret: eW91ci1qd3Qtc2VjcmV0LWtleS1oZXJl  # your-jwt-secret-key-here
+  rabbitmq-url: YW1xcDovL2d1ZXN0Omd1ZXN0QHJhYmJpdG1xLXNlcnZpY2U6NTY3Mg==  # amqp://guest:guest@rabbitmq-service:5672
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: reporting-service-hpa
+  namespace: verifywise-dev
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: reporting-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 10
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60

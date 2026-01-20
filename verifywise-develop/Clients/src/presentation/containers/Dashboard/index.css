@@ -1,0 +1,47 @@
+.home-layout {
+  position: relative;
+  min-height: 100vh;
+  /* Remove fixed max-width, let content area handle constraints */
+  margin: 0;
+  /* Reserve space for the help sidebar on the right */
+  margin-right: var(--help-sidebar-padding, 64px);
+  transition: margin-right 300ms ease-in-out;
+}
+
+.home-layout aside {
+  position: sticky;
+  height: 100vh;
+  width: 230px;
+  max-width: 230px;
+  top: 0;
+  left: 0;
+  z-index: 1;
+}
+
+.base-Popup-root {
+  z-index: 2;
+}
+
+.home-layout > div {
+  flex: 1;
+  min-width: 0; /* Allow flex item to shrink below content size */
+  overflow-x: hidden; /* Prevent horizontal overflow */
+  padding: 24px;
+  padding-left: 24px; /* Gap between sidebar and content */
+}
+.home-layout > div:has(> [class*="fallback__"]) .background-pattern-svg {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 0;
+
+  width: 100%;
+  max-width: 800px;
+  height: 100%;
+  max-height: 800px;
+
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}

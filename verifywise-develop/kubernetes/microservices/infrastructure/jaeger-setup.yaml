@@ -1,0 +1,230 @@
+---
+# Jaeger All-in-One Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: monitoring
+  labels:
+    app: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.48
+          env:
+            - name: COLLECTOR_ZIPKIN_HOST_PORT
+              value: ":9411"
+            - name: COLLECTOR_OTLP_ENABLED
+              value: "true"
+            - name: SPAN_STORAGE_TYPE
+              value: "memory"
+            - name: MEMORY_MAX_TRACES
+              value: "10000"
+          ports:
+            # Jaeger UI
+            - containerPort: 16686
+              name: ui
+              protocol: TCP
+            # Jaeger Collector HTTP
+            - containerPort: 14268
+              name: collector-http
+              protocol: TCP
+            # Jaeger Collector gRPC
+            - containerPort: 14250
+              name: collector-grpc
+              protocol: TCP
+            # Jaeger Agent Thrift Compact
+            - containerPort: 6831
+              name: agent-compact
+              protocol: UDP
+            # Jaeger Agent Thrift Binary
+            - containerPort: 6832
+              name: agent-binary
+              protocol: UDP
+            # Jaeger Agent Config
+            - containerPort: 5778
+              name: agent-config
+              protocol: TCP
+            # Zipkin Collector
+            - containerPort: 9411
+              name: zipkin
+              protocol: TCP
+            # OTLP gRPC
+            - containerPort: 4317
+              name: otlp-grpc
+              protocol: TCP
+            # OTLP HTTP
+            - containerPort: 4318
+              name: otlp-http
+              protocol: TCP
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 14269
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 14269
+            initialDelaySeconds: 10
+            periodSeconds: 5
+
+---
+# Jaeger Query Service (UI)
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-query
+  namespace: monitoring
+  labels:
+    app: jaeger
+    component: query
+spec:
+  type: ClusterIP
+  ports:
+    - port: 16686
+      targetPort: 16686
+      protocol: TCP
+      name: ui
+  selector:
+    app: jaeger
+
+---
+# Jaeger Collector Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-collector
+  namespace: monitoring
+  labels:
+    app: jaeger
+    component: collector
+spec:
+  type: ClusterIP
+  ports:
+    - port: 14268
+      targetPort: 14268
+      protocol: TCP
+      name: http
+    - port: 14250
+      targetPort: 14250
+      protocol: TCP
+      name: grpc
+    - port: 9411
+      targetPort: 9411
+      protocol: TCP
+      name: zipkin
+    - port: 4317
+      targetPort: 4317
+      protocol: TCP
+      name: otlp-grpc
+    - port: 4318
+      targetPort: 4318
+      protocol: TCP
+      name: otlp-http
+  selector:
+    app: jaeger
+
+---
+# Jaeger Agent Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-agent
+  namespace: monitoring
+  labels:
+    app: jaeger
+    component: agent
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - port: 6831
+      targetPort: 6831
+      protocol: UDP
+      name: compact
+    - port: 6832
+      targetPort: 6832
+      protocol: UDP
+      name: binary
+    - port: 5778
+      targetPort: 5778
+      protocol: TCP
+      name: config
+  selector:
+    app: jaeger
+
+---
+# Jaeger ConfigMap for sampling strategies
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jaeger-sampling
+  namespace: monitoring
+data:
+  sampling.json: |
+    {
+      "service_strategies": [
+        {
+          "service": "auth-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "project-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "risk-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "model-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "policy-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "evaluation-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "notification-service",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "reporting-service",
+          "type": "probabilistic",
+          "param": 0.5
+        }
+      ],
+      "default_strategy": {
+        "type": "probabilistic",
+        "param": 0.1
+      }
+    }

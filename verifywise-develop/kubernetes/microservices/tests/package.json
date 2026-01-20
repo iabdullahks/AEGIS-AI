@@ -1,0 +1,32 @@
+{
+  "name": "microservices-backward-compatibility-tests",
+  "version": "1.0.0",
+  "description": "Backward compatibility tests for microservices migration",
+  "main": "index.js",
+  "scripts": {
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage",
+    "test:backward-compatibility": "jest backward-compatibility.test.ts",
+    "validate": "ts-node ../scripts/validate-backward-compatibility.ts"
+  },
+  "keywords": [
+    "microservices",
+    "backward-compatibility",
+    "testing",
+    "verifywise"
+  ],
+  "author": "VerifyWise Team",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^18.15.0",
+    "jest": "^29.5.0",
+    "ts-jest": "^29.1.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.6.0"
+  }
+}

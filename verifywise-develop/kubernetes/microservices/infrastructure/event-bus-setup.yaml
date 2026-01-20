@@ -1,0 +1,152 @@
+# RabbitMQ Setup Job - Creates exchanges, queues, and bindings for VerifyWise domains
+# This job runs after RabbitMQ is deployed to configure the event bus topology
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-setup-script
+  namespace: verifywise
+data:
+  setup.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "Waiting for RabbitMQ to be ready..."
+    until rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS list vhosts > /dev/null 2>&1; do
+      echo "RabbitMQ not ready yet, waiting..."
+      sleep 5
+    done
+    
+    echo "RabbitMQ is ready. Starting configuration..."
+    
+    # Create exchanges for each domain (topic exchanges for flexible routing)
+    echo "Creating exchanges..."
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=user.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=project.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=risk.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=model.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=policy.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=evaluation.events type=topic durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=notification.events type=topic durable=true
+    
+    # Create dead letter exchange
+    echo "Creating dead letter exchange..."
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare exchange name=dlx type=topic durable=true
+    
+    # Create dead letter queues for each domain
+    echo "Creating dead letter queues..."
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=user.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=project.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=risk.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=model.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=policy.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=evaluation.events.dlq durable=true
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=notification.events.dlq durable=true
+    
+    # Bind dead letter queues to DLX
+    echo "Binding dead letter queues..."
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=user.events.dlq routing_key="user.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=project.events.dlq routing_key="project.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=risk.events.dlq routing_key="risk.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=model.events.dlq routing_key="model.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=policy.events.dlq routing_key="policy.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=evaluation.events.dlq routing_key="evaluation.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=dlx destination=notification.events.dlq routing_key="notification.#"
+    
+    # Create example queues for services (services will create their own queues at runtime)
+    # These are examples to demonstrate the pattern
+    echo "Creating example service queues..."
+    
+    # Notification service listens to all events
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=notification-service.user.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"user.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=user.events destination=notification-service.user.events routing_key="user.#"
+    
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=notification-service.project.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"project.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=project.events destination=notification-service.project.events routing_key="project.#"
+    
+    # Risk service listens to project and model events
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=risk-service.project.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"project.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=project.events destination=risk-service.project.events routing_key="project.created"
+    
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=risk-service.model.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"model.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=model.events destination=risk-service.model.events routing_key="model.registered"
+    
+    # Evaluation service listens to model events
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=evaluation-service.model.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"model.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=model.events destination=evaluation-service.model.events routing_key="model.#"
+    
+    # Reporting service listens to all events for activity logging
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare queue name=reporting-service.all.events durable=true \
+      arguments='{"x-dead-letter-exchange":"dlx","x-dead-letter-routing-key":"all.events","x-message-ttl":86400000}'
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=user.events destination=reporting-service.all.events routing_key="user.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=project.events destination=reporting-service.all.events routing_key="project.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=risk.events destination=reporting-service.all.events routing_key="risk.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=model.events destination=reporting-service.all.events routing_key="model.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=policy.events destination=reporting-service.all.events routing_key="policy.#"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare binding source=evaluation.events destination=reporting-service.all.events routing_key="evaluation.#"
+    
+    # Set policies for high availability and message TTL
+    echo "Setting policies..."
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS declare policy name=ha-all pattern=".*" \
+      definition='{"ha-mode":"all","ha-sync-mode":"automatic"}' priority=0
+    
+    echo "RabbitMQ configuration completed successfully!"
+    
+    # Display summary
+    echo ""
+    echo "=== Configuration Summary ==="
+    echo "Exchanges created:"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS list exchanges name type
+    echo ""
+    echo "Queues created:"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS list queues name messages
+    echo ""
+    echo "Bindings created:"
+    rabbitmqadmin -H rabbitmq -u $RABBITMQ_USER -p $RABBITMQ_PASS list bindings source destination_type destination_name routing_key
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rabbitmq-setup
+  namespace: verifywise
+  labels:
+    app: rabbitmq-setup
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        app: rabbitmq-setup
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: setup
+        image: rabbitmq:3.12-management-alpine
+        command: ["/bin/bash", "/scripts/setup.sh"]
+        env:
+        - name: RABBITMQ_USER
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: rabbitmq-username
+        - name: RABBITMQ_PASS
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: rabbitmq-password
+        volumeMounts:
+        - name: setup-script
+          mountPath: /scripts
+      volumes:
+      - name: setup-script
+        configMap:
+          name: rabbitmq-setup-script
+          defaultMode: 0755

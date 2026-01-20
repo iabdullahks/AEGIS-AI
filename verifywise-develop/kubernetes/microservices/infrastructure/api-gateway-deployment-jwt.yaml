@@ -1,0 +1,121 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway-jwt
+  namespace: verifywise-dev
+  labels:
+    app: api-gateway
+    version: jwt-enabled
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api-gateway
+      version: jwt-enabled
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+        version: jwt-enabled
+    spec:
+      containers:
+      - name: openresty
+        image: openresty/openresty:alpine
+        ports:
+        - containerPort: 80
+          name: http
+        env:
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth-service-secrets
+              key: jwt-secret
+        - name: FEATURE_FLAG_AUTH_SERVICE_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: feature-flags
+              key: auth-service-enabled
+              optional: true
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /usr/local/openresty/nginx/conf/nginx.conf
+          subPath: nginx.conf
+        - name: lua-scripts
+          mountPath: /etc/nginx/lua
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: api-gateway-jwt-config
+      - name: lua-scripts
+        configMap:
+          name: api-gateway-lua-scripts
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway-jwt
+  namespace: verifywise-dev
+  labels:
+    app: api-gateway
+    version: jwt-enabled
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 80
+    protocol: TCP
+    name: http
+  selector:
+    app: api-gateway
+    version: jwt-enabled
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feature-flags
+  namespace: verifywise-dev
+data:
+  # Feature flag to enable/disable Auth Service routing
+  # Set to "true" to route to Auth Service, "false" to route to monolith
+  auth-service-enabled: "true"
+  
+  # Additional feature flags for future services
+  project-service-enabled: "false"
+  risk-service-enabled: "false"
+  model-service-enabled: "false"
+  policy-service-enabled: "false"
+  evaluation-service-enabled: "false"
+  notification-service-enabled: "false"
+  reporting-service-enabled: "false"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: auth-service-secrets
+  namespace: verifywise-dev
+type: Opaque
+stringData:
+  jwt-secret: "your-secret-key-change-in-production"
+  jwt-refresh-secret: "your-refresh-secret-key-change-in-production"

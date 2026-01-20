@@ -1,0 +1,289 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-config
+  namespace: verifywise-staging
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+
+    events {
+        worker_connections 2048;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        'rt=$request_time uct="$upstream_connect_time" '
+                        'uht="$upstream_header_time" urt="$upstream_response_time"';
+
+        access_log /var/log/nginx/access.log main;
+
+        sendfile on;
+        tcp_nopush on;
+        tcp_nodelay on;
+        keepalive_timeout 65;
+        types_hash_max_size 2048;
+
+        # Rate limiting zones (more permissive for staging)
+        limit_req_zone $binary_remote_addr zone=api_limit:10m rate=200r/m;
+        limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=50r/m;
+
+        # Upstream services
+        upstream auth_service {
+            server auth-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream project_service {
+            server project-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream risk_service {
+            server risk-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream model_service {
+            server model-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream policy_service {
+            server policy-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream evaluation_service {
+            server evaluation-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream notification_service {
+            server notification-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        upstream reporting_service {
+            server reporting-service.verifywise-staging.svc.cluster.local:80;
+        }
+
+        server {
+            listen 80;
+            server_name _;
+
+            # Health check endpoint
+            location /health {
+                access_log off;
+                return 200 "healthy\n";
+                add_header Content-Type text/plain;
+            }
+
+            # CORS configuration
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, X-Requested-With' always;
+            add_header 'Access-Control-Max-Age' 1728000 always;
+
+            if ($request_method = 'OPTIONS') {
+                return 204;
+            }
+
+            # Auth Service routes
+            location ~ ^/api/(auth|users) {
+                limit_req zone=auth_limit burst=20 nodelay;
+                proxy_pass http://auth_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Project Service routes
+            location ~ ^/api/(projects|assessments|tasks) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://project_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Risk Service routes
+            location ~ ^/api/(risks|vendors) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://risk_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Model Service routes
+            location ~ ^/api/models {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://model_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Policy Service routes
+            location ~ ^/api/(policies|policy-templates|compliance-frameworks) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://policy_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Evaluation Service routes
+            location ~ ^/api/(evaluations|test-suites|benchmarks) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://evaluation_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Notification Service routes
+            location ~ ^/api/(notifications|integrations|webhooks|automation-rules) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://notification_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Reporting Service routes
+            location ~ ^/api/(reports|dashboard|activity-logs|metrics) {
+                limit_req zone=api_limit burst=40 nodelay;
+                proxy_pass http://reporting_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Default route
+            location / {
+                return 404 '{"error": "Not Found"}';
+                add_header Content-Type application/json;
+            }
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: verifywise-staging
+  labels:
+    app: api-gateway
+    component: infrastructure
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+        component: infrastructure
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.25-alpine
+        ports:
+        - containerPort: 80
+          name: http
+          protocol: TCP
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "400m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: api-gateway-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: verifywise-staging
+  labels:
+    app: api-gateway
+    component: infrastructure
+spec:
+  type: LoadBalancer
+  selector:
+    app: api-gateway
+  ports:
+  - name: http
+    port: 80
+    targetPort: 80
+    protocol: TCP
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api-gateway-hpa
+  namespace: verifywise-staging
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api-gateway
+  minReplicas: 3
+  maxReplicas: 15
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

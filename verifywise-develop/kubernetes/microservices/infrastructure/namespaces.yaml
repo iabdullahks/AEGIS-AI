@@ -1,0 +1,138 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-dev
+  labels:
+    name: verifywise-dev
+    environment: development
+    managed-by: verifywise
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-staging
+  labels:
+    name: verifywise-staging
+    environment: staging
+    managed-by: verifywise
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-prod
+  labels:
+    name: verifywise-prod
+    environment: production
+    managed-by: verifywise
+---
+# Resource Quotas for Development
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: dev-resource-quota
+  namespace: verifywise-dev
+spec:
+  hard:
+    requests.cpu: "20"
+    requests.memory: 40Gi
+    limits.cpu: "40"
+    limits.memory: 80Gi
+    persistentvolumeclaims: "10"
+    services.loadbalancers: "2"
+---
+# Resource Quotas for Staging
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: staging-resource-quota
+  namespace: verifywise-staging
+spec:
+  hard:
+    requests.cpu: "30"
+    requests.memory: 60Gi
+    limits.cpu: "60"
+    limits.memory: 120Gi
+    persistentvolumeclaims: "10"
+    services.loadbalancers: "2"
+---
+# Resource Quotas for Production
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: prod-resource-quota
+  namespace: verifywise-prod
+spec:
+  hard:
+    requests.cpu: "50"
+    requests.memory: 100Gi
+    limits.cpu: "100"
+    limits.memory: 200Gi
+    persistentvolumeclaims: "20"
+    services.loadbalancers: "5"
+---
+# Limit Ranges for Development
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: dev-limit-range
+  namespace: verifywise-dev
+spec:
+  limits:
+  - max:
+      cpu: "4"
+      memory: 8Gi
+    min:
+      cpu: "100m"
+      memory: 128Mi
+    default:
+      cpu: "500m"
+      memory: 512Mi
+    defaultRequest:
+      cpu: "200m"
+      memory: 256Mi
+    type: Container
+---
+# Limit Ranges for Staging
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: staging-limit-range
+  namespace: verifywise-staging
+spec:
+  limits:
+  - max:
+      cpu: "6"
+      memory: 12Gi
+    min:
+      cpu: "100m"
+      memory: 128Mi
+    default:
+      cpu: "1"
+      memory: 1Gi
+    defaultRequest:
+      cpu: "500m"
+      memory: 512Mi
+    type: Container
+---
+# Limit Ranges for Production
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: prod-limit-range
+  namespace: verifywise-prod
+spec:
+  limits:
+  - max:
+      cpu: "8"
+      memory: 16Gi
+    min:
+      cpu: "100m"
+      memory: 128Mi
+    default:
+      cpu: "2"
+      memory: 2Gi
+    defaultRequest:
+      cpu: "1"
+      memory: 1Gi
+    type: Container

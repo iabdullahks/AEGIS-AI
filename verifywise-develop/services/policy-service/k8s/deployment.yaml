@@ -1,0 +1,287 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: policy-service-config
+  namespace: verifywise
+data:
+  PORT: "3000"
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  SERVICE_NAME: "policy-service"
+  PROMETHEUS_PORT: "9090"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: policy-service-secrets
+  namespace: verifywise
+type: Opaque
+stringData:
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "policy_db"
+  DB_USER: "postgres"
+  DB_PASSWORD: "changeme"
+  DB_POOL_MAX: "20"
+  DB_POOL_MIN: "5"
+  RABBITMQ_URL: "amqp://guest:guest@rabbitmq-service:5672/"
+  RABBITMQ_EXCHANGE: "verifywise.events"
+  RABBITMQ_QUEUE: "policy-service-queue"
+  CONSUL_HOST: "consul-service"
+  CONSUL_PORT: "8500"
+  CONSUL_SCHEME: "http"
+  CONFIG_SERVICE_URL: "http://consul-service:8500"
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ""
+  JAEGER_AGENT_HOST: "jaeger-agent"
+  JAEGER_AGENT_PORT: "6831"
+  API_RATE_LIMIT: "100"
+  API_RATE_WINDOW_MS: "900000"
+  HEALTH_CHECK_INTERVAL: "30000"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policy-service
+  namespace: verifywise
+  labels:
+    app: policy-service
+    version: v1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: policy-service
+  template:
+    metadata:
+      labels:
+        app: policy-service
+        version: v1
+    spec:
+      containers:
+      - name: policy-service
+        image: verifywise/policy-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3000
+          name: http
+        - containerPort: 9090
+          name: metrics
+        env:
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: PORT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: NODE_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: LOG_LEVEL
+        - name: LOG_FORMAT
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: LOG_FORMAT
+        - name: SERVICE_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: SERVICE_NAME
+        - name: PROMETHEUS_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: policy-service-config
+              key: PROMETHEUS_PORT
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_PASSWORD
+        - name: DB_POOL_MAX
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_POOL_MAX
+        - name: DB_POOL_MIN
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: DB_POOL_MIN
+        - name: RABBITMQ_URL
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: RABBITMQ_URL
+        - name: RABBITMQ_EXCHANGE
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: RABBITMQ_EXCHANGE
+        - name: RABBITMQ_QUEUE
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: RABBITMQ_QUEUE
+        - name: CONSUL_HOST
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: CONSUL_HOST
+        - name: CONSUL_PORT
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: CONSUL_PORT
+        - name: CONSUL_SCHEME
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: CONSUL_SCHEME
+        - name: CONFIG_SERVICE_URL
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: CONFIG_SERVICE_URL
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: REDIS_HOST
+        - name: REDIS_PORT
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: REDIS_PORT
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: REDIS_PASSWORD
+        - name: JAEGER_AGENT_HOST
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: JAEGER_AGENT_HOST
+        - name: JAEGER_AGENT_PORT
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: JAEGER_AGENT_PORT
+        - name: API_RATE_LIMIT
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: API_RATE_LIMIT
+        - name: API_RATE_WINDOW_MS
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: API_RATE_WINDOW_MS
+        - name: HEALTH_CHECK_INTERVAL
+          valueFrom:
+            secretKeyRef:
+              name: policy-service-secrets
+              key: HEALTH_CHECK_INTERVAL
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 20
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: policy-service
+  namespace: verifywise
+  labels:
+    app: policy-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3000
+    targetPort: 3000
+    protocol: TCP
+    name: http
+  - port: 9090
+    targetPort: 9090
+    protocol: TCP
+    name: metrics
+  selector:
+    app: policy-service
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: policy-service-hpa
+  namespace: verifywise
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: policy-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

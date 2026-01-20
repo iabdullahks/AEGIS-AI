@@ -1,0 +1,248 @@
+---
+# Production Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-prod
+  labels:
+    name: verifywise-prod
+    environment: production
+    managed-by: verifywise
+    istio-injection: enabled
+---
+# Monitoring Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-monitoring
+  labels:
+    name: verifywise-monitoring
+    environment: production
+    managed-by: verifywise
+---
+# Database Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-data
+  labels:
+    name: verifywise-data
+    environment: production
+    managed-by: verifywise
+---
+# Infrastructure Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise-infra
+  labels:
+    name: verifywise-infra
+    environment: production
+    managed-by: verifywise
+---
+# Production Resource Quotas
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: prod-resource-quota
+  namespace: verifywise-prod
+spec:
+  hard:
+    requests.cpu: "100"
+    requests.memory: 200Gi
+    limits.cpu: "200"
+    limits.memory: 400Gi
+    persistentvolumeclaims: "50"
+    services.loadbalancers: "10"
+    secrets: "100"
+    configmaps: "100"
+---
+# Production Limit Ranges
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: prod-limit-range
+  namespace: verifywise-prod
+spec:
+  limits:
+  - max:
+      cpu: "16"
+      memory: 32Gi
+    min:
+      cpu: "100m"
+      memory: 128Mi
+    default:
+      cpu: "2"
+      memory: 2Gi
+    defaultRequest:
+      cpu: "1"
+      memory: 1Gi
+    type: Container
+  - max:
+      storage: 100Gi
+    min:
+      storage: 1Gi
+    type: PersistentVolumeClaim
+---
+# Network Policy - Default Deny All
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: verifywise-prod
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+# Network Policy - Allow DNS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: verifywise-prod
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to: []
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+# Network Policy - Allow Monitoring
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring
+  namespace: verifywise-prod
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-monitoring
+    ports:
+    - protocol: TCP
+      port: 8080
+    - protocol: TCP
+      port: 9090
+---
+# Network Policy - Allow API Gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-gateway
+  namespace: verifywise-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from: []
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          tier: service
+    ports:
+    - protocol: TCP
+      port: 3001
+    - protocol: TCP
+      port: 3002
+    - protocol: TCP
+      port: 3003
+    - protocol: TCP
+      port: 3004
+    - protocol: TCP
+      port: 3005
+    - protocol: TCP
+      port: 3006
+    - protocol: TCP
+      port: 3007
+    - protocol: TCP
+      port: 3008
+---
+# Network Policy - Allow Service to Service Communication
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-service-communication
+  namespace: verifywise-prod
+spec:
+  podSelector:
+    matchLabels:
+      tier: service
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: api-gateway
+    - podSelector:
+        matchLabels:
+          tier: service
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-data
+    ports:
+    - protocol: TCP
+      port: 5432
+    - protocol: TCP
+      port: 6379
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-infra
+    ports:
+    - protocol: TCP
+      port: 5672
+    - protocol: TCP
+      port: 8500
+    - protocol: TCP
+      port: 8888
+---
+# Pod Security Policy
+apiVersion: policy/v1beta1
+kind: PodSecurityPolicy
+metadata:
+  name: verifywise-prod-psp
+  namespace: verifywise-prod
+spec:
+  privileged: false
+  allowPrivilegeEscalation: false
+  requiredDropCapabilities:
+    - ALL
+  volumes:
+    - 'configMap'
+    - 'emptyDir'
+    - 'projected'
+    - 'secret'
+    - 'downwardAPI'
+    - 'persistentVolumeClaim'
+  runAsUser:
+    rule: 'MustRunAsNonRoot'
+  seLinux:
+    rule: 'RunAsAny'
+  fsGroup:
+    rule: 'RunAsAny'
+  readOnlyRootFilesystem: true
+  seccompProfile:
+    type: RuntimeDefault

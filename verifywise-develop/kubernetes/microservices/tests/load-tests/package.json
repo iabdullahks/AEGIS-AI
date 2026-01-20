@@ -1,0 +1,22 @@
+{
+  "name": "microservices-load-tests",
+  "version": "1.0.0",
+  "description": "Load and performance tests for microservices architecture",
+  "scripts": {
+    "test:load": "k6 run --vus 10 --duration 30s scenarios/concurrent-users.js",
+    "test:load:auth": "k6 run --vus 50 --duration 60s scenarios/auth-load.js",
+    "test:load:projects": "k6 run --vus 30 --duration 60s scenarios/project-creation.js",
+    "test:load:dashboard": "k6 run --vus 100 --duration 120s scenarios/dashboard-load.js",
+    "test:load:reports": "k6 run --vus 20 --duration 90s scenarios/report-generation.js",
+    "test:load:all": "npm run test:load:auth && npm run test:load:projects && npm run test:load:dashboard && npm run test:load:reports",
+    "test:stress": "k6 run --vus 200 --duration 300s scenarios/stress-test.js",
+    "test:spike": "k6 run --stages '[{\"duration\":\"2m\",\"target\":10},{\"duration\":\"5m\",\"target\":10},{\"duration\":\"2m\",\"target\":1400},{\"duration\":\"3m\",\"target\":1400},{\"duration\":\"2m\",\"target\":10},{\"duration\":\"3m\",\"target\":10}]' scenarios/spike-test.js",
+    "test:volume": "k6 run --vus 50 --duration 600s scenarios/volume-test.js"
+  },
+  "devDependencies": {
+    "k6": "^0.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.6.7"
+  }
+}

@@ -1,0 +1,400 @@
+import React, {
+  useState,
+  lazy,
+  Suspense,
+  useEffect,
+  useCallback,
+  useMemo,
+} from "react";
+import { Stack, Box, Typography } from "@mui/material";
+const ReportTable = lazy(() => import("../../../components/Table/ReportTable"));
+import { TITLE_OF_COLUMNS } from "./constants";
+import useGeneratedReports from "../../../../application/hooks/useGeneratedReports";
+import { GeneratedReports } from "../../../../domain/interfaces/i.reports";
+import { styles, reportTablePlaceholder } from "./styles";
+import { deleteEntityById } from "../../../../application/repository/entity.repository";
+import { handleAlert } from "../../../../application/tools/alertUtils";
+import Alert from "../../../components/Alert";
+import { useProjects } from "../../../../application/hooks/useProjects";
+import CustomizableSkeleton from "../../../components/Skeletons";
+import { Project } from "../../../../domain/types/Project";
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "../../../../application/hooks/useAuth";
+import { GetMyOrganization } from "../../../../application/repository/organization.repository";
+import { GroupBy } from "../../../components/Table/GroupBy";
+import {
+  useTableGrouping,
+  useGroupByState,
+} from "../../../../application/hooks/useTableGrouping";
+import { GroupedTableView } from "../../../components/Table/GroupedTableView";
+import { FilterBy, FilterColumn } from "../../../components/Table/FilterBy";
+import { useFilterBy } from "../../../../application/hooks/useFilterBy";
+import { SearchBox } from "../../../components/Search";
+
+interface ReportsProps {
+  refreshKey?: number;
+  generateReportButton?: React.ReactNode;
+}
+
+const Reports: React.FC<ReportsProps> = ({
+  refreshKey: externalRefreshKey = 0,
+  generateReportButton,
+}) => {
+  const [searchParams] = useSearchParams();
+  const projectId = searchParams.get("projectId") ?? "1";
+  const [currentPage, setCurrentPage] = useState(0);
+  const [alert, setAlert] = useState<{
+    variant: "success" | "info" | "warning" | "error";
+    title?: string;
+    body: string;
+  } | null>(null);
+  const [internalRefreshKey, setInternalRefreshKey] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+
+  // Use external refresh key when provided, otherwise use internal one
+  const effectiveRefreshKey = externalRefreshKey || internalRefreshKey;
+
+  // Handle external refresh with smooth transition
+  useEffect(() => {
+    if (externalRefreshKey > 0) {
+      setIsRefreshing(true);
+      // Brief delay to show the refresh effect
+      const timer = setTimeout(() => {
+        setIsRefreshing(false);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [externalRefreshKey]);
+
+  const { data: projects = [], isLoading: loadingProjects } = useProjects();
+
+  // GroupBy state
+  const { groupBy, groupSortOrder, handleGroupChange } = useGroupByState();
+
+  const { generatedReports, loadingReports } = useGeneratedReports({
+    projectId,
+    projects,
+    refreshKey: effectiveRefreshKey,
+  });
+
+  const { organizationId } = useAuth();
+  const [organizationName, setOrganizationName] = useState("");
+
+  const fetchOrganization = useCallback(async () => {
+    try {
+      const organizations = await GetMyOrganization({
+        routeUrl: `/organizations/${organizationId}`,
+      });
+      const org = organizations.data.data;
+      setOrganizationName(org.name || "");
+    } catch (error) {
+      console.error("Error fetching organization:", error);
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    fetchOrganization();
+  }, [fetchOrganization]);
+
+  // Function to transform project title based on framework_id
+  const transformProjectTitle = (
+    report: GeneratedReports
+  ): GeneratedReports => {
+    const project = projects.find(
+      (p) => p.id.toString() === report.project_id?.toString()
+    );
+    if (project && project.framework.some((f) => f.framework_id !== 1)) {
+      return {
+        ...report,
+        project_title: organizationName,
+      };
+    }
+    return report;
+  };
+
+  const handleToast = (type: any, message: string) => {
+    handleAlert({
+      variant: type,
+      body: message,
+      setAlert,
+    });
+    setTimeout(() => {
+      setAlert(null);
+    }, 3000);
+  };
+
+  const handleRemoveReport = async (id: number) => {
+    try {
+      const response = await deleteEntityById({
+        routeUrl: `/reporting/${id}`,
+      });
+      if (response.status === 200) {
+        handleToast("success", "Report deleted successfully.");
+        setInternalRefreshKey((prevKey: number) => prevKey + 1);
+      } else if (response.status === 204) {
+        handleToast("error", "Report not found.");
+      } else {
+        handleToast("error", "Unexpected error occurs. Report delete fails.");
+      }
+    } catch (error) {
+      console.error("Error sending request", error);
+      handleToast("error", "Report delete fails.");
+    }
+  };
+
+  const setCurrentPagingation = (page: number) => {
+    setCurrentPage(page);
+  };
+
+  // FilterBy - Dynamic options generators
+  const getUniqueProjects = useCallback(() => {
+    const projectIds = new Set<string>();
+    generatedReports.forEach((report) => {
+      if (report.project_id) {
+        projectIds.add(report.project_id.toString());
+      }
+    });
+    return Array.from(projectIds)
+      .map((projectId) => {
+        const project = projects.find(
+          (p: Project) => p.id.toString() === projectId
+        );
+        return {
+          value: projectId,
+          label: project?.project_title || `Project ${projectId}`,
+        };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [generatedReports, projects]);
+
+  const getUniqueTypes = useCallback(() => {
+    const types = new Set<string>();
+    generatedReports.forEach((report) => {
+      if (report.type) {
+        types.add(report.type);
+      }
+    });
+    return Array.from(types)
+      .sort()
+      .map((type) => ({
+        value: type,
+        label: type,
+      }));
+  }, [generatedReports]);
+
+  const getUniqueGenerators = useCallback(() => {
+    const generators = new Set<string>();
+    generatedReports.forEach((report) => {
+      const generatorName = `${report.uploader_name || ""} ${
+        report.uploader_surname || ""
+      }`.trim();
+      if (generatorName) {
+        generators.add(generatorName);
+      }
+    });
+    return Array.from(generators)
+      .sort()
+      .map((generator) => ({
+        value: generator,
+        label: generator,
+      }));
+  }, [generatedReports]);
+
+  // FilterBy - Filter columns configuration
+  const reportFilterColumns: FilterColumn[] = useMemo(
+    () => [
+      {
+        id: "filename",
+        label: "Report name",
+        type: "text" as const,
+      },
+      {
+        id: "type",
+        label: "Report type",
+        type: "select" as const,
+        options: getUniqueTypes(),
+      },
+      {
+        id: "project_id",
+        label: "Project",
+        type: "select" as const,
+        options: getUniqueProjects(),
+      },
+      {
+        id: "generated_by",
+        label: "Generated by",
+        type: "select" as const,
+        options: getUniqueGenerators(),
+      },
+      {
+        id: "uploaded_time",
+        label: "Uploaded date",
+        type: "date" as const,
+      },
+    ],
+    [getUniqueTypes, getUniqueProjects, getUniqueGenerators]
+  );
+
+  // FilterBy - Field value getter
+  const getReportFieldValue = useCallback(
+    (
+      item: GeneratedReports,
+      fieldId: string
+    ): string | number | Date | null | undefined => {
+      switch (fieldId) {
+        case "filename":
+          return item.filename;
+        case "type":
+          return item.type;
+        case "project_id":
+          return item.project_id?.toString();
+        case "generated_by":
+          return `${item.uploader_name || ""} ${
+            item.uploader_surname || ""
+          }`.trim();
+        case "uploaded_time":
+          return item.uploaded_time;
+        default:
+          return null;
+      }
+    },
+    []
+  );
+
+  // FilterBy - Initialize hook
+  const {
+    filterData: filterReportData,
+    handleFilterChange: handleReportFilterChange,
+  } = useFilterBy<GeneratedReports>(getReportFieldValue);
+
+  // Filter reports using FilterBy and search
+  const filteredReports = useMemo(() => {
+    let result = filterReportData(generatedReports);
+
+    // Apply search filter
+    if (searchTerm.trim()) {
+      const query = searchTerm.toLowerCase();
+      result = result.filter((report) =>
+        report.filename?.toLowerCase().includes(query)
+      );
+    }
+
+    return result;
+  }, [filterReportData, generatedReports, searchTerm]);
+
+  // Define how to get the group key for each report
+  const getReportGroupKey = useCallback(
+    (report: GeneratedReports, field: string): string => {
+      switch (field) {
+        case "type":
+          return report.type || "Unknown";
+        case "project":
+          return report.project_title || "Unknown";
+        case "generated_by":
+          return (
+            `${report.uploader_name || ""} ${
+              report.uploader_surname || ""
+            }`.trim() || "Unknown"
+          );
+        default:
+          return "Other";
+      }
+    },
+    []
+  );
+
+  // Apply transform and then grouping to filtered reports
+  const transformedReports = filteredReports.map(transformProjectTitle);
+  const groupedReports = useTableGrouping({
+    data: transformedReports,
+    groupByField: groupBy,
+    sortOrder: groupSortOrder,
+    getGroupKey: getReportGroupKey,
+  });
+
+  return (
+    <Stack
+      sx={{
+        ...styles.tableContainer,
+        opacity: isRefreshing ? 0.7 : 1,
+        padding: 0,
+        margin: 0,
+      }}
+    >
+      {alert && (
+        <Suspense fallback={<div>Loading...</div>}>
+          <Box>
+            <Alert
+              variant={alert.variant}
+              title={alert.title}
+              body={alert.body}
+              isToast={true}
+              onClick={() => setAlert(null)}
+            />
+          </Box>
+        </Suspense>
+      )}
+
+      {loadingProjects || loadingReports ? (
+        <>
+          <Typography>Loading projects...</Typography>
+          <CustomizableSkeleton
+            variant="rectangular"
+            sx={reportTablePlaceholder}
+          />
+        </>
+      ) : (
+        <>
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="flex-end"
+            sx={{ marginBottom: "16px", marginTop: "0px !important" }}
+          >
+            <Box sx={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <FilterBy
+                columns={reportFilterColumns}
+                onFilterChange={handleReportFilterChange}
+              />
+              <GroupBy
+                options={[
+                  { id: "type", label: "Report type" },
+                  { id: "project", label: "Project" },
+                  { id: "generated_by", label: "Generated by" },
+                ]}
+                onGroupChange={handleGroupChange}
+              />
+              <SearchBox
+                placeholder="Search reports..."
+                value={searchTerm}
+                onChange={setSearchTerm}
+                fullWidth={false}
+              />
+            </Box>
+            {generateReportButton}
+          </Stack>
+          <Suspense fallback={<div>Loading...</div>}>
+            <GroupedTableView
+              groupedData={groupedReports}
+              ungroupedData={transformedReports}
+              renderTable={(data, options) => (
+                <ReportTable
+                  columns={TITLE_OF_COLUMNS}
+                  rows={data}
+                  removeReport={handleRemoveReport}
+                  setCurrentPagingation={setCurrentPagingation}
+                  page={currentPage}
+                  hidePagination={options?.hidePagination}
+                />
+              )}
+            />
+          </Suspense>
+        </>
+      )}
+    </Stack>
+  );
+};
+
+export default Reports;

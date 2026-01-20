@@ -1,0 +1,239 @@
+# Production Reporting Service Configuration
+# High availability deployment with resource limits and monitoring
+
+---
+# Reporting Service Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-service
+  namespace: verifywise-prod
+  labels:
+    app: reporting-service
+    tier: service
+    environment: production
+    version: v1.0.0
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: reporting-service
+  template:
+    metadata:
+      labels:
+        app: reporting-service
+        tier: service
+        version: v1.0.0
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3008"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: verifywise-prod-account
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+      - name: reporting-service
+        image: verifywise/reporting-service:v1.0.0
+        ports:
+        - containerPort: 3008
+          name: http
+        - containerPort: 8080
+          name: health
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: PORT
+          value: "3008"
+        - name: HEALTH_PORT
+          value: "8080"
+        - name: DATABASE_URL
+          value: "postgresql://verifywise:$(DB_PASSWORD)@postgres-service.verifywise-data.svc.cluster.local:5432/reporting_service_db?sslmode=require"
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secrets
+              key: postgres-password
+        - name: REDIS_URL
+          value: "redis://:$(REDIS_PASSWORD)@redis-service.verifywise-data.svc.cluster.local:6379"
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secrets
+              key: redis-password
+        - name: EVENT_BUS_URL
+          value: "amqp://guest:guest@rabbitmq.verifywise-infra.svc.cluster.local:5672"
+        - name: SERVICE_REGISTRY_URL
+          value: "http://consul.verifywise-infra.svc.cluster.local:8500"
+        - name: CONFIG_SERVICE_URL
+          value: "http://config-service.verifywise-infra.svc.cluster.local:8888"
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth-service-secrets
+              key: jwt-secret
+        # Service URLs for data aggregation
+        - name: AUTH_SERVICE_URL
+          value: "http://auth-service.verifywise-prod.svc.cluster.local:3001"
+        - name: PROJECT_SERVICE_URL
+          value: "http://project-service.verifywise-prod.svc.cluster.local:3003"
+        - name: RISK_SERVICE_URL
+          value: "http://risk-service.verifywise-prod.svc.cluster.local:3004"
+        - name: MODEL_SERVICE_URL
+          value: "http://model-service.verifywise-prod.svc.cluster.local:3005"
+        - name: POLICY_SERVICE_URL
+          value: "http://policy-service.verifywise-prod.svc.cluster.local:3006"
+        - name: EVALUATION_SERVICE_URL
+          value: "http://evaluation-service.verifywise-prod.svc.cluster.local:8000"
+        - name: LOG_LEVEL
+          value: "info"
+        - name: METRICS_ENABLED
+          value: "true"
+        - name: TRACING_ENABLED
+          value: "true"
+        - name: JAEGER_ENDPOINT
+          value: "http://jaeger-collector.verifywise-monitoring.svc.cluster.local:14268/api/traces"
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: app-cache
+          mountPath: /app/cache
+        - name: report-storage
+          mountPath: /app/reports
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: app-cache
+        emptyDir: {}
+      - name: report-storage
+        emptyDir: {}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - reporting-service
+              topologyKey: kubernetes.io/hostname
+
+---
+# Reporting Service Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting-service
+  namespace: verifywise-prod
+  labels:
+    app: reporting-service
+    tier: service
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "3008"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3008
+    targetPort: 3008
+    protocol: TCP
+    name: http
+  - port: 8080
+    targetPort: 8080
+    protocol: TCP
+    name: health
+  selector:
+    app: reporting-service
+
+---
+# HorizontalPodAutoscaler for Reporting Service
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: reporting-service-hpa
+  namespace: verifywise-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: reporting-service
+  minReplicas: 3
+  maxReplicas: 8
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+# ServiceMonitor for Prometheus
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: reporting-service-metrics
+  namespace: verifywise-prod
+  labels:
+    app: reporting-service
+spec:
+  selector:
+    matchLabels:
+      app: reporting-service
+  endpoints:
+  - port: http
+    interval: 30s
+    path: /metrics
+
+---
+# PodDisruptionBudget
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: reporting-service-pdb
+  namespace: verifywise-prod
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: reporting-service

@@ -1,0 +1,287 @@
+# RabbitMQ Event Bus Deployment for VerifyWise Microservices
+# This manifest deploys RabbitMQ with management UI, persistent storage, and monitoring
+
+---
+# ConfigMap for RabbitMQ configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  namespace: verifywise
+data:
+  enabled_plugins: |
+    [rabbitmq_management,rabbitmq_prometheus,rabbitmq_shovel,rabbitmq_shovel_management].
+  rabbitmq.conf: |
+    # Networking
+    listeners.tcp.default = 5672
+    management.tcp.port = 15672
+    
+    # Memory and disk thresholds
+    vm_memory_high_watermark.relative = 0.6
+    disk_free_limit.absolute = 2GB
+    
+    # Clustering (for future scaling)
+    cluster_formation.peer_discovery_backend = rabbit_peer_discovery_k8s
+    cluster_formation.k8s.host = kubernetes.default.svc.cluster.local
+    cluster_formation.k8s.address_type = hostname
+    
+    # Message TTL and queue limits
+    default_vhost = /
+    default_user = guest
+    default_pass = guest
+    
+    # Logging
+    log.console = true
+    log.console.level = info
+    
+    # Prometheus metrics
+    prometheus.return_per_object_metrics = true
+
+---
+# Secret for RabbitMQ credentials
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rabbitmq-secret
+  namespace: verifywise
+type: Opaque
+stringData:
+  rabbitmq-username: verifywise
+  rabbitmq-password: verifywise-rabbitmq-password-change-in-production
+  rabbitmq-erlang-cookie: verifywise-erlang-cookie-change-in-production
+
+---
+# PersistentVolumeClaim for RabbitMQ data
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rabbitmq-data
+  namespace: verifywise
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+
+---
+# StatefulSet for RabbitMQ (for future clustering support)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: verifywise
+  labels:
+    app: rabbitmq
+    component: event-bus
+spec:
+  serviceName: rabbitmq-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+        component: event-bus
+    spec:
+      serviceAccountName: rabbitmq
+      initContainers:
+      - name: config
+        image: busybox:1.35
+        command: ['sh', '-c', 'cp /tmp/config/rabbitmq.conf /config/rabbitmq.conf && echo done']
+        volumeMounts:
+        - name: config
+          mountPath: /tmp/config/
+        - name: config-file
+          mountPath: /config/
+      containers:
+      - name: rabbitmq
+        image: rabbitmq:3.12-management-alpine
+        ports:
+        - name: amqp
+          containerPort: 5672
+          protocol: TCP
+        - name: management
+          containerPort: 15672
+          protocol: TCP
+        - name: prometheus
+          containerPort: 15692
+          protocol: TCP
+        env:
+        - name: RABBITMQ_DEFAULT_USER
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: rabbitmq-username
+        - name: RABBITMQ_DEFAULT_PASS
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: rabbitmq-password
+        - name: RABBITMQ_ERLANG_COOKIE
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: rabbitmq-erlang-cookie
+        - name: RABBITMQ_NODENAME
+          value: rabbit@localhost
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/rabbitmq
+        - name: config-file
+          mountPath: /etc/rabbitmq
+        - name: enabled-plugins
+          mountPath: /etc/rabbitmq/enabled_plugins
+          subPath: enabled_plugins
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command:
+            - rabbitmq-diagnostics
+            - -q
+            - ping
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - rabbitmq-diagnostics
+            - -q
+            - check_running
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 10
+      volumes:
+      - name: config
+        configMap:
+          name: rabbitmq-config
+          items:
+          - key: rabbitmq.conf
+            path: rabbitmq.conf
+      - name: config-file
+        emptyDir: {}
+      - name: enabled-plugins
+        configMap:
+          name: rabbitmq-config
+          items:
+          - key: enabled_plugins
+            path: enabled_plugins
+      - name: data
+        persistentVolumeClaim:
+          claimName: rabbitmq-data
+
+---
+# Headless Service for StatefulSet
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-headless
+  namespace: verifywise
+  labels:
+    app: rabbitmq
+spec:
+  clusterIP: None
+  ports:
+  - name: amqp
+    port: 5672
+    targetPort: 5672
+  - name: management
+    port: 15672
+    targetPort: 15672
+  selector:
+    app: rabbitmq
+
+---
+# Service for RabbitMQ AMQP
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: verifywise
+  labels:
+    app: rabbitmq
+    component: event-bus
+spec:
+  type: ClusterIP
+  ports:
+  - name: amqp
+    port: 5672
+    targetPort: 5672
+    protocol: TCP
+  - name: management
+    port: 15672
+    targetPort: 15672
+    protocol: TCP
+  - name: prometheus
+    port: 15692
+    targetPort: 15692
+    protocol: TCP
+  selector:
+    app: rabbitmq
+
+---
+# ServiceAccount for RabbitMQ
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rabbitmq
+  namespace: verifywise
+
+---
+# Role for RabbitMQ peer discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rabbitmq
+  namespace: verifywise
+rules:
+- apiGroups: [""]
+  resources: ["endpoints"]
+  verbs: ["get", "list", "watch"]
+
+---
+# RoleBinding for RabbitMQ
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rabbitmq
+  namespace: verifywise
+subjects:
+- kind: ServiceAccount
+  name: rabbitmq
+roleRef:
+  kind: Role
+  name: rabbitmq
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ServiceMonitor for Prometheus (if using Prometheus Operator)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-servicemonitor
+  namespace: verifywise
+data:
+  servicemonitor.yaml: |
+    apiVersion: monitoring.coreos.com/v1
+    kind: ServiceMonitor
+    metadata:
+      name: rabbitmq
+      namespace: verifywise
+    spec:
+      selector:
+        matchLabels:
+          app: rabbitmq
+      endpoints:
+      - port: prometheus
+        interval: 30s

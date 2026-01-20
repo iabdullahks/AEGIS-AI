@@ -1,0 +1,479 @@
+name: Deploy to Kubernetes
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      service:
+        description: 'Service to deploy (or "all" for all services)'
+        required: true
+        type: choice
+        options:
+          - all
+          - infrastructure
+          - backend
+          - frontend
+          - evalserver
+      image_tag:
+        description: 'Image tag to deploy (leave empty for latest)'
+        required: false
+        type: string
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository_owner }}/verifywise
+
+jobs:
+  # Deploy infrastructure components
+  deploy-infrastructure:
+    name: Deploy Infrastructure
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.service == 'infrastructure' || github.event.inputs.service == 'all' }}
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Create namespace if not exists
+        run: |
+          kubectl apply -f verifywise-develop/kubernetes/microservices/infrastructure/namespaces.yaml
+      
+      - name: Apply RBAC configuration
+        run: |
+          kubectl apply -f verifywise-develop/kubernetes/microservices/infrastructure/rbac.yaml
+      
+      - name: Deploy API Gateway
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./deploy-api-gateway.sh ${{ github.event.inputs.environment }}
+      
+      - name: Deploy Event Bus
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./deploy-event-bus.sh
+      
+      - name: Deploy Service Registry
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./deploy-service-registry.sh
+      
+      - name: Deploy Configuration Service
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./deploy-config-service.sh
+      
+      - name: Deploy Monitoring Stack
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./deploy-monitoring.sh
+      
+      - name: Wait for infrastructure to be ready
+        run: |
+          kubectl wait --for=condition=ready pod -l app=api-gateway -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+          kubectl wait --for=condition=ready pod -l app=rabbitmq -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+          kubectl wait --for=condition=ready pod -l app=consul -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+      
+      - name: Verify infrastructure deployment
+        run: |
+          cd verifywise-develop/kubernetes/microservices/scripts
+          ./verify-setup.sh
+
+  # Deploy Backend service
+  deploy-backend:
+    name: Deploy Backend Service
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.service == 'backend' || github.event.inputs.service == 'all' }}
+    needs: [deploy-infrastructure]
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Determine image tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=latest" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Create backend deployment manifest
+        run: |
+          cat > backend-deployment.yaml <<EOF
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: backend
+            namespace: verifywise-${{ github.event.inputs.environment }}
+            labels:
+              app: backend
+              version: ${{ steps.tag.outputs.tag }}
+          spec:
+            replicas: 2
+            selector:
+              matchLabels:
+                app: backend
+            template:
+              metadata:
+                labels:
+                  app: backend
+                  version: ${{ steps.tag.outputs.tag }}
+              spec:
+                containers:
+                - name: backend
+                  image: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:${{ steps.tag.outputs.tag }}
+                  ports:
+                  - containerPort: 3000
+                  env:
+                  - name: NODE_ENV
+                    value: "${{ github.event.inputs.environment }}"
+                  - name: DB_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: db-host
+                  - name: DB_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: db-port
+                  - name: DB_NAME
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: db-name
+                  - name: DB_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: db-user
+                  - name: DB_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: db-password
+                  - name: REDIS_HOST
+                    value: "redis.verifywise-${{ github.event.inputs.environment }}.svc.cluster.local"
+                  - name: REDIS_PORT
+                    value: "6379"
+                  - name: JWT_SECRET
+                    valueFrom:
+                      secretKeyRef:
+                        name: backend-secrets
+                        key: jwt-secret
+                  resources:
+                    requests:
+                      memory: "512Mi"
+                      cpu: "250m"
+                    limits:
+                      memory: "1Gi"
+                      cpu: "500m"
+                  livenessProbe:
+                    httpGet:
+                      path: /health
+                      port: 3000
+                    initialDelaySeconds: 30
+                    periodSeconds: 10
+                  readinessProbe:
+                    httpGet:
+                      path: /ready
+                      port: 3000
+                    initialDelaySeconds: 10
+                    periodSeconds: 5
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: backend
+            namespace: verifywise-${{ github.event.inputs.environment }}
+          spec:
+            selector:
+              app: backend
+            ports:
+            - protocol: TCP
+              port: 3000
+              targetPort: 3000
+            type: ClusterIP
+          EOF
+      
+      - name: Apply backend deployment
+        run: |
+          kubectl apply -f backend-deployment.yaml
+      
+      - name: Wait for backend rollout
+        run: |
+          kubectl rollout status deployment/backend -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+      
+      - name: Verify backend deployment
+        run: |
+          kubectl get pods -n verifywise-${{ github.event.inputs.environment }} -l app=backend
+          kubectl logs -n verifywise-${{ github.event.inputs.environment }} -l app=backend --tail=50
+
+  # Deploy Frontend service
+  deploy-frontend:
+    name: Deploy Frontend Service
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.service == 'frontend' || github.event.inputs.service == 'all' }}
+    needs: [deploy-infrastructure]
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Determine image tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=latest" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Create frontend deployment manifest
+        run: |
+          cat > frontend-deployment.yaml <<EOF
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: frontend
+            namespace: verifywise-${{ github.event.inputs.environment }}
+            labels:
+              app: frontend
+              version: ${{ steps.tag.outputs.tag }}
+          spec:
+            replicas: 2
+            selector:
+              matchLabels:
+                app: frontend
+            template:
+              metadata:
+                labels:
+                  app: frontend
+                  version: ${{ steps.tag.outputs.tag }}
+              spec:
+                containers:
+                - name: frontend
+                  image: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ steps.tag.outputs.tag }}
+                  ports:
+                  - containerPort: 80
+                  resources:
+                    requests:
+                      memory: "256Mi"
+                      cpu: "100m"
+                    limits:
+                      memory: "512Mi"
+                      cpu: "250m"
+                  livenessProbe:
+                    httpGet:
+                      path: /
+                      port: 80
+                    initialDelaySeconds: 30
+                    periodSeconds: 10
+                  readinessProbe:
+                    httpGet:
+                      path: /
+                      port: 80
+                    initialDelaySeconds: 10
+                    periodSeconds: 5
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: frontend
+            namespace: verifywise-${{ github.event.inputs.environment }}
+          spec:
+            selector:
+              app: frontend
+            ports:
+            - protocol: TCP
+              port: 80
+              targetPort: 80
+            type: ClusterIP
+          EOF
+      
+      - name: Apply frontend deployment
+        run: |
+          kubectl apply -f frontend-deployment.yaml
+      
+      - name: Wait for frontend rollout
+        run: |
+          kubectl rollout status deployment/frontend -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+      
+      - name: Verify frontend deployment
+        run: |
+          kubectl get pods -n verifywise-${{ github.event.inputs.environment }} -l app=frontend
+
+  # Deploy EvalServer service
+  deploy-evalserver:
+    name: Deploy EvalServer Service
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.service == 'evalserver' || github.event.inputs.service == 'all' }}
+    needs: [deploy-infrastructure]
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Determine image tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=latest" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Create evalserver deployment manifest
+        run: |
+          cat > evalserver-deployment.yaml <<EOF
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: evalserver
+            namespace: verifywise-${{ github.event.inputs.environment }}
+            labels:
+              app: evalserver
+              version: ${{ steps.tag.outputs.tag }}
+          spec:
+            replicas: 2
+            selector:
+              matchLabels:
+                app: evalserver
+            template:
+              metadata:
+                labels:
+                  app: evalserver
+                  version: ${{ steps.tag.outputs.tag }}
+              spec:
+                containers:
+                - name: evalserver
+                  image: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-evalserver:${{ steps.tag.outputs.tag }}
+                  ports:
+                  - containerPort: 8000
+                  env:
+                  - name: DATABASE_URL
+                    valueFrom:
+                      secretKeyRef:
+                        name: evalserver-secrets
+                        key: database-url
+                  resources:
+                    requests:
+                      memory: "1Gi"
+                      cpu: "500m"
+                    limits:
+                      memory: "2Gi"
+                      cpu: "1000m"
+                  livenessProbe:
+                    httpGet:
+                      path: /health
+                      port: 8000
+                    initialDelaySeconds: 30
+                    periodSeconds: 10
+                  readinessProbe:
+                    httpGet:
+                      path: /health
+                      port: 8000
+                    initialDelaySeconds: 10
+                    periodSeconds: 5
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: evalserver
+            namespace: verifywise-${{ github.event.inputs.environment }}
+          spec:
+            selector:
+              app: evalserver
+            ports:
+            - protocol: TCP
+              port: 8000
+              targetPort: 8000
+            type: ClusterIP
+          EOF
+      
+      - name: Apply evalserver deployment
+        run: |
+          kubectl apply -f evalserver-deployment.yaml
+      
+      - name: Wait for evalserver rollout
+        run: |
+          kubectl rollout status deployment/evalserver -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+      
+      - name: Verify evalserver deployment
+        run: |
+          kubectl get pods -n verifywise-${{ github.event.inputs.environment }} -l app=evalserver
+
+  # Post-deployment verification
+  verify-deployment:
+    name: Verify Deployment
+    runs-on: ubuntu-latest
+    needs: [deploy-backend, deploy-frontend, deploy-evalserver]
+    if: always()
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Check all pods status
+        run: |
+          kubectl get pods -n verifywise-${{ github.event.inputs.environment }}
+      
+      - name: Check services
+        run: |
+          kubectl get services -n verifywise-${{ github.event.inputs.environment }}
+      
+      - name: Run smoke tests
+        run: |
+          # Add smoke test commands here
+          echo "Running smoke tests..."
+          # Example: curl health endpoints
+      
+      - name: Notify deployment status
+        if: always()
+        run: |
+          echo "Deployment to ${{ github.event.inputs.environment }} completed"
+          echo "Service: ${{ github.event.inputs.service }}"
+          echo "Image tag: ${{ github.event.inputs.image_tag || 'latest' }}"

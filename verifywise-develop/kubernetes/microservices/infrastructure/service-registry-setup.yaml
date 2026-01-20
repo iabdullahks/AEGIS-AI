@@ -1,0 +1,108 @@
+# Service Registry Setup Configuration
+# This file contains environment-agnostic configuration for the service registry
+
+---
+# Health Check Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-registry-health-config
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: health-config
+data:
+  health-check-interval: "10s"
+  health-check-timeout: "5s"
+  deregister-critical-service-after: "30s"
+  enable-tag-override: "false"
+
+---
+# DNS Configuration for Service Discovery
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-registry-dns-config
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: dns-config
+data:
+  # DNS configuration for Consul
+  dns-domain: "consul"
+  dns-port: "8600"
+  dns-allow-stale: "true"
+  dns-max-stale: "5s"
+  dns-node-ttl: "0s"
+  dns-service-ttl: "0s"
+  # Service discovery DNS format: <service-name>.service.consul
+  service-dns-format: "<service-name>.service.consul"
+
+---
+# Service Registry Client Configuration
+# This ConfigMap can be mounted by microservices to configure their Consul client
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: consul-client-config
+  namespace: verifywise-dev
+  labels:
+    app: consul
+    component: client-config
+data:
+  consul-address: "consul.verifywise-dev.svc.cluster.local:8500"
+  consul-scheme: "http"
+  consul-datacenter: "verifywise-dev"
+  # Health check defaults for services
+  health-check-interval: "10s"
+  health-check-timeout: "5s"
+  health-check-deregister-critical-after: "30s"
+  # Service registration defaults
+  service-tags: "microservice,verifywise"
+  enable-service-mesh: "true"
+
+---
+# RBAC for Consul
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consul
+  namespace: verifywise-dev
+  labels:
+    app: consul
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consul
+  namespace: verifywise-dev
+  labels:
+    app: consul
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["endpoints"]
+  verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consul
+  namespace: verifywise-dev
+  labels:
+    app: consul
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consul
+subjects:
+- kind: ServiceAccount
+  name: consul
+  namespace: verifywise-dev

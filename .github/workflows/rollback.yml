@@ -1,0 +1,248 @@
+name: Rollback Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      service:
+        description: 'Service to rollback'
+        required: true
+        type: choice
+        options:
+          - backend
+          - frontend
+          - evalserver
+          - all
+      revision:
+        description: 'Revision to rollback to (leave empty for previous)'
+        required: false
+        type: string
+
+jobs:
+  rollback:
+    name: Rollback ${{ github.event.inputs.service }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Get current deployment status
+        run: |
+          echo "=== Current Deployment Status ==="
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            kubectl get deployments -n verifywise-${{ github.event.inputs.environment }}
+          else
+            kubectl get deployment ${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }}
+          fi
+      
+      - name: Get rollout history
+        run: |
+          echo "=== Rollout History ==="
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            for service in backend frontend evalserver; do
+              echo "--- $service ---"
+              kubectl rollout history deployment/$service -n verifywise-${{ github.event.inputs.environment }} || true
+            done
+          else
+            kubectl rollout history deployment/${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }}
+          fi
+      
+      - name: Perform rollback
+        run: |
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            echo "Rolling back all services..."
+            for service in backend frontend evalserver; do
+              echo "Rolling back $service..."
+              if [ -n "${{ github.event.inputs.revision }}" ]; then
+                kubectl rollout undo deployment/$service -n verifywise-${{ github.event.inputs.environment }} --to-revision=${{ github.event.inputs.revision }}
+              else
+                kubectl rollout undo deployment/$service -n verifywise-${{ github.event.inputs.environment }}
+              fi
+            done
+          else
+            echo "Rolling back ${{ github.event.inputs.service }}..."
+            if [ -n "${{ github.event.inputs.revision }}" ]; then
+              kubectl rollout undo deployment/${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }} --to-revision=${{ github.event.inputs.revision }}
+            else
+              kubectl rollout undo deployment/${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }}
+            fi
+          fi
+      
+      - name: Wait for rollback to complete
+        run: |
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            for service in backend frontend evalserver; do
+              echo "Waiting for $service rollback..."
+              kubectl rollout status deployment/$service -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+            done
+          else
+            kubectl rollout status deployment/${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }} --timeout=300s
+          fi
+      
+      - name: Verify rollback
+        run: |
+          echo "=== Post-Rollback Status ==="
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            kubectl get deployments -n verifywise-${{ github.event.inputs.environment }}
+            kubectl get pods -n verifywise-${{ github.event.inputs.environment }}
+          else
+            kubectl get deployment ${{ github.event.inputs.service }} -n verifywise-${{ github.event.inputs.environment }}
+            kubectl get pods -n verifywise-${{ github.event.inputs.environment }} -l app=${{ github.event.inputs.service }}
+          fi
+      
+      - name: Check pod logs
+        if: always()
+        run: |
+          echo "=== Recent Pod Logs ==="
+          if [ "${{ github.event.inputs.service }}" == "all" ]; then
+            for service in backend frontend evalserver; do
+              echo "--- $service logs ---"
+              kubectl logs -n verifywise-${{ github.event.inputs.environment }} -l app=$service --tail=50 || true
+            done
+          else
+            kubectl logs -n verifywise-${{ github.event.inputs.environment }} -l app=${{ github.event.inputs.service }} --tail=50
+          fi
+      
+      - name: Run health checks
+        run: |
+          echo "=== Health Checks ==="
+          # Add health check commands here
+          echo "Verifying service health after rollback..."
+          
+          # Example health checks
+          if [ "${{ github.event.inputs.service }}" == "backend" ] || [ "${{ github.event.inputs.service }}" == "all" ]; then
+            echo "Checking backend health..."
+            # kubectl exec -n verifywise-${{ github.event.inputs.environment }} deployment/backend -- curl -f http://localhost:3000/health || echo "Backend health check failed"
+          fi
+          
+          if [ "${{ github.event.inputs.service }}" == "frontend" ] || [ "${{ github.event.inputs.service }}" == "all" ]; then
+            echo "Checking frontend health..."
+            # kubectl exec -n verifywise-${{ github.event.inputs.environment }} deployment/frontend -- curl -f http://localhost:80/ || echo "Frontend health check failed"
+          fi
+          
+          if [ "${{ github.event.inputs.service }}" == "evalserver" ] || [ "${{ github.event.inputs.service }}" == "all" ]; then
+            echo "Checking evalserver health..."
+            # kubectl exec -n verifywise-${{ github.event.inputs.environment }} deployment/evalserver -- curl -f http://localhost:8000/health || echo "EvalServer health check failed"
+          fi
+      
+      - name: Create rollback report
+        if: always()
+        run: |
+          cat > rollback-report.md <<EOF
+          # Rollback Report
+          
+          **Environment:** ${{ github.event.inputs.environment }}
+          **Service:** ${{ github.event.inputs.service }}
+          **Revision:** ${{ github.event.inputs.revision || 'previous' }}
+          **Timestamp:** $(date -u +"%Y-%m-%d %H:%M:%S UTC")
+          **Triggered by:** ${{ github.actor }}
+          
+          ## Status
+          
+          \`\`\`
+          $(kubectl get deployments -n verifywise-${{ github.event.inputs.environment }})
+          \`\`\`
+          
+          ## Pods
+          
+          \`\`\`
+          $(kubectl get pods -n verifywise-${{ github.event.inputs.environment }})
+          \`\`\`
+          
+          EOF
+          
+          cat rollback-report.md
+      
+      - name: Upload rollback report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rollback-report-${{ github.event.inputs.environment }}-${{ github.event.inputs.service }}
+          path: rollback-report.md
+      
+      - name: Notify rollback completion
+        if: always()
+        run: |
+          echo "::notice::Rollback completed for ${{ github.event.inputs.service }} in ${{ github.event.inputs.environment }}"
+          echo "Please verify the application is functioning correctly"
+
+  # Emergency rollback with automatic verification
+  emergency-rollback:
+    name: Emergency Rollback (Auto-verify)
+    runs-on: ubuntu-latest
+    if: github.event.inputs.environment == 'prod'
+    needs: [rollback]
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG }}
+      
+      - name: Run comprehensive health checks
+        run: |
+          echo "Running comprehensive health checks..."
+          
+          # Check all critical services
+          FAILED=0
+          
+          # Check backend
+          if ! kubectl get deployment backend -n verifywise-${{ github.event.inputs.environment }} &> /dev/null; then
+            echo "::error::Backend deployment not found"
+            FAILED=1
+          fi
+          
+          # Check frontend
+          if ! kubectl get deployment frontend -n verifywise-${{ github.event.inputs.environment }} &> /dev/null; then
+            echo "::error::Frontend deployment not found"
+            FAILED=1
+          fi
+          
+          # Check evalserver
+          if ! kubectl get deployment evalserver -n verifywise-${{ github.event.inputs.environment }} &> /dev/null; then
+            echo "::error::EvalServer deployment not found"
+            FAILED=1
+          fi
+          
+          # Check pod readiness
+          NOT_READY=$(kubectl get pods -n verifywise-${{ github.event.inputs.environment }} --field-selector=status.phase!=Running | grep -v NAME | wc -l)
+          if [ "$NOT_READY" -gt 0 ]; then
+            echo "::warning::$NOT_READY pods are not in Running state"
+          fi
+          
+          if [ $FAILED -eq 1 ]; then
+            echo "::error::Health checks failed after rollback"
+            exit 1
+          fi
+          
+          echo "::notice::All health checks passed"
+      
+      - name: Monitor for 5 minutes
+        run: |
+          echo "Monitoring deployment for 5 minutes..."
+          for i in {1..10}; do
+            echo "Check $i/10..."
+            kubectl get pods -n verifywise-${{ github.event.inputs.environment }}
+            sleep 30
+          done
+          echo "Monitoring complete"

@@ -1,0 +1,285 @@
+# Configuration Service Setup
+# This file contains ConfigMaps and RBAC for the Configuration Service
+
+---
+# ConfigMap for Configuration Service documentation
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-service-info
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+data:
+  README.md: |
+    # Configuration Service
+    
+    The Configuration Service provides centralized configuration management for all microservices.
+    It uses Consul KV as the backend storage for configurations.
+    
+    ## Features
+    - Centralized configuration storage
+    - Environment-specific configurations (dev, staging, production)
+    - Configuration versioning and rollback
+    - Dynamic configuration updates
+    - Secrets encryption
+    - Configuration change notifications
+    
+    ## Configuration Structure
+    
+    Configurations are stored in Consul KV with the following hierarchy:
+    ```
+    config/
+      ├── global/              # Global configurations
+      │   ├── database.yaml
+      │   └── logging.yaml
+      ├── dev/                 # Development environment
+      │   ├── auth-service/
+      │   ├── project-service/
+      │   └── ...
+      ├── staging/             # Staging environment
+      │   └── ...
+      └── production/          # Production environment
+          └── ...
+    ```
+    
+    ## Usage
+    
+    Services retrieve configuration from Consul KV using:
+    - HTTP API: http://consul.verifywise-dev.svc.cluster.local:8500/v1/kv/config/{env}/{service}
+    - Consul Template for file-based configuration
+    - Watch API for dynamic updates
+    
+    ## Security
+    
+    - Sensitive values are encrypted using Consul's encryption features
+    - ACLs control access to configuration keys
+    - TLS encryption for data in transit
+
+---
+# ServiceAccount for Configuration Service clients
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: config-service-client
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+
+---
+# Role for Configuration Service access
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: config-service-reader
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["get", "list"]
+
+---
+# RoleBinding for Configuration Service
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: config-service-reader-binding
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+subjects:
+- kind: ServiceAccount
+  name: config-service-client
+  namespace: verifywise-dev
+roleRef:
+  kind: Role
+  name: config-service-reader
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ConfigMap for global configurations
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-config
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+    scope: global
+data:
+  database.yaml: |
+    # Global database configuration
+    connection_pool:
+      min: 2
+      max: 10
+      idle_timeout: 30000
+    retry:
+      max_attempts: 3
+      backoff_ms: 1000
+  
+  logging.yaml: |
+    # Global logging configuration
+    level: info
+    format: json
+    outputs:
+      - console
+      - file
+    file:
+      path: /var/log/service.log
+      max_size: 100MB
+      max_backups: 5
+  
+  monitoring.yaml: |
+    # Global monitoring configuration
+    metrics:
+      enabled: true
+      port: 9090
+      path: /metrics
+    tracing:
+      enabled: true
+      sample_rate: 0.1
+    health_check:
+      enabled: true
+      port: 8080
+      path: /health
+
+---
+# ConfigMap for development environment configurations
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dev-config
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+    environment: dev
+data:
+  common.yaml: |
+    environment: development
+    debug: true
+    log_level: debug
+    
+  database.yaml: |
+    host: postgres.verifywise-dev.svc.cluster.local
+    port: 5432
+    ssl_mode: disable
+    max_connections: 20
+  
+  event_bus.yaml: |
+    host: rabbitmq.verifywise.svc.cluster.local
+    port: 5672
+    vhost: /
+    exchange_type: topic
+    durable: true
+  
+  service_registry.yaml: |
+    host: consul.verifywise-dev.svc.cluster.local
+    port: 8500
+    health_check_interval: 10s
+    deregister_after: 30s
+
+---
+# Secret for sensitive configuration values
+apiVersion: v1
+kind: Secret
+metadata:
+  name: config-secrets
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+type: Opaque
+stringData:
+  # Database credentials (change in production)
+  db-username: verifywise
+  db-password: verifywise-dev-password-change-in-production
+  
+  # JWT secrets (change in production)
+  jwt-secret: verifywise-jwt-secret-change-in-production
+  jwt-refresh-secret: verifywise-jwt-refresh-secret-change-in-production
+  
+  # OAuth credentials (replace with actual values)
+  google-client-id: your-google-client-id
+  google-client-secret: your-google-client-secret
+  microsoft-client-id: your-microsoft-client-id
+  microsoft-client-secret: your-microsoft-client-secret
+  
+  # Event bus credentials
+  rabbitmq-username: verifywise
+  rabbitmq-password: verifywise-rabbitmq-password-change-in-production
+  
+  # Encryption key for sensitive data
+  encryption-key: verifywise-encryption-key-change-in-production
+
+---
+# ConfigMap for configuration service scripts
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-service-scripts
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration
+data:
+  init-consul-kv.sh: |
+    #!/bin/bash
+    # Initialize Consul KV with default configurations
+    
+    set -e
+    
+    CONSUL_HTTP_ADDR="${CONSUL_HTTP_ADDR:-consul.verifywise-dev.svc.cluster.local:8500}"
+    
+    echo "Initializing Consul KV with default configurations..."
+    
+    # Create configuration structure
+    consul kv put config/global/database/connection_pool/min 2
+    consul kv put config/global/database/connection_pool/max 10
+    consul kv put config/global/logging/level info
+    consul kv put config/global/logging/format json
+    
+    # Development environment
+    consul kv put config/dev/database/host postgres.verifywise-dev.svc.cluster.local
+    consul kv put config/dev/database/port 5432
+    consul kv put config/dev/event_bus/host rabbitmq.verifywise.svc.cluster.local
+    consul kv put config/dev/event_bus/port 5672
+    consul kv put config/dev/service_registry/host consul.verifywise-dev.svc.cluster.local
+    consul kv put config/dev/service_registry/port 8500
+    
+    echo "Consul KV initialization completed!"
+  
+  get-config.sh: |
+    #!/bin/bash
+    # Helper script to retrieve configuration from Consul KV
+    
+    SERVICE_NAME="${1:-}"
+    ENVIRONMENT="${2:-dev}"
+    
+    if [ -z "$SERVICE_NAME" ]; then
+      echo "Usage: $0 <service-name> [environment]"
+      exit 1
+    fi
+    
+    CONSUL_HTTP_ADDR="${CONSUL_HTTP_ADDR:-consul.verifywise-dev.svc.cluster.local:8500}"
+    
+    echo "Retrieving configuration for $SERVICE_NAME in $ENVIRONMENT environment..."
+    
+    # Get global config
+    consul kv get -recurse config/global/
+    
+    # Get environment-specific config
+    consul kv get -recurse "config/$ENVIRONMENT/"
+    
+    # Get service-specific config
+    consul kv get -recurse "config/$ENVIRONMENT/$SERVICE_NAME/"

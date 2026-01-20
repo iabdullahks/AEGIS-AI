@@ -1,0 +1,349 @@
+# Production RBAC Configuration
+# Role-based access control for production namespaces
+
+---
+# Service Account for Production Services
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: verifywise-prod-account
+  namespace: verifywise-prod
+  labels:
+    app: verifywise
+    environment: production
+automountServiceAccountToken: true
+
+---
+# Service Account for Infrastructure Services
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: verifywise-infra-account
+  namespace: verifywise-infra
+  labels:
+    app: verifywise
+    environment: production
+automountServiceAccountToken: true
+
+---
+# Service Account for Data Services
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: verifywise-data-account
+  namespace: verifywise-data
+  labels:
+    app: verifywise
+    environment: production
+automountServiceAccountToken: true
+
+---
+# Service Account for Monitoring Services
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: verifywise-monitoring-account
+  namespace: verifywise-monitoring
+  labels:
+    app: verifywise
+    environment: production
+automountServiceAccountToken: true
+
+---
+# Role for Production Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: verifywise-prod
+  name: verifywise-prod-role
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets"]
+  verbs: ["get", "list", "watch"]
+
+---
+# Role for Infrastructure Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: verifywise-infra
+  name: verifywise-infra-role
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["get", "list", "watch"]
+
+---
+# Role for Data Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: verifywise-data
+  name: verifywise-data-role
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["postgresql.cnpg.io"]
+  resources: ["clusters", "poolers", "scheduledbackups"]
+  verbs: ["get", "list", "watch"]
+
+---
+# Role for Monitoring Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: verifywise-monitoring
+  name: verifywise-monitoring-role
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["monitoring.coreos.com"]
+  resources: ["servicemonitors", "prometheusrules"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+
+---
+# ClusterRole for Prometheus
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-cluster-role
+rules:
+- apiGroups: [""]
+  resources: ["nodes", "nodes/proxy", "services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["extensions"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch"]
+- nonResourceURLs: ["/metrics"]
+  verbs: ["get"]
+
+---
+# ClusterRole for Service Discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: service-discovery-cluster-role
+rules:
+- apiGroups: [""]
+  resources: ["services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["extensions", "networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch"]
+
+---
+# RoleBinding for Production Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: verifywise-prod-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: verifywise-prod-account
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: verifywise-prod-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# RoleBinding for Infrastructure Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: verifywise-infra-rolebinding
+  namespace: verifywise-infra
+subjects:
+- kind: ServiceAccount
+  name: verifywise-infra-account
+  namespace: verifywise-infra
+roleRef:
+  kind: Role
+  name: verifywise-infra-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# RoleBinding for Data Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: verifywise-data-rolebinding
+  namespace: verifywise-data
+subjects:
+- kind: ServiceAccount
+  name: verifywise-data-account
+  namespace: verifywise-data
+roleRef:
+  kind: Role
+  name: verifywise-data-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# RoleBinding for Monitoring Services
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: verifywise-monitoring-rolebinding
+  namespace: verifywise-monitoring
+subjects:
+- kind: ServiceAccount
+  name: verifywise-monitoring-account
+  namespace: verifywise-monitoring
+roleRef:
+  kind: Role
+  name: verifywise-monitoring-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ClusterRoleBinding for Prometheus
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-cluster-rolebinding
+subjects:
+- kind: ServiceAccount
+  name: verifywise-monitoring-account
+  namespace: verifywise-monitoring
+roleRef:
+  kind: ClusterRole
+  name: prometheus-cluster-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ClusterRoleBinding for Service Discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: service-discovery-cluster-rolebinding
+subjects:
+- kind: ServiceAccount
+  name: verifywise-infra-account
+  namespace: verifywise-infra
+- kind: ServiceAccount
+  name: verifywise-prod-account
+  namespace: verifywise-prod
+roleRef:
+  kind: ClusterRole
+  name: service-discovery-cluster-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# Pod Security Policy
+apiVersion: policy/v1beta1
+kind: PodSecurityPolicy
+metadata:
+  name: verifywise-restricted-psp
+spec:
+  privileged: false
+  allowPrivilegeEscalation: false
+  requiredDropCapabilities:
+    - ALL
+  volumes:
+    - 'configMap'
+    - 'emptyDir'
+    - 'projected'
+    - 'secret'
+    - 'downwardAPI'
+    - 'persistentVolumeClaim'
+  hostNetwork: false
+  hostIPC: false
+  hostPID: false
+  runAsUser:
+    rule: 'MustRunAsNonRoot'
+  supplementalGroups:
+    rule: 'MustRunAs'
+    ranges:
+      - min: 1
+        max: 65535
+  fsGroup:
+    rule: 'MustRunAs'
+    ranges:
+      - min: 1
+        max: 65535
+  readOnlyRootFilesystem: true
+  seLinux:
+    rule: 'RunAsAny'
+  seccompProfile:
+    type: RuntimeDefault
+
+---
+# ClusterRole for Pod Security Policy
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: verifywise-psp-role
+rules:
+- apiGroups: ['policy']
+  resources: ['podsecuritypolicies']
+  verbs: ['use']
+  resourceNames:
+  - verifywise-restricted-psp
+
+---
+# ClusterRoleBinding for Pod Security Policy
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: verifywise-psp-rolebinding
+roleRef:
+  kind: ClusterRole
+  name: verifywise-psp-role
+  apiGroup: rbac.authorization.k8s.io
+subjects:
+- kind: ServiceAccount
+  name: verifywise-prod-account
+  namespace: verifywise-prod
+- kind: ServiceAccount
+  name: verifywise-infra-account
+  namespace: verifywise-infra
+- kind: ServiceAccount
+  name: verifywise-data-account
+  namespace: verifywise-data
+- kind: ServiceAccount
+  name: verifywise-monitoring-account
+  namespace: verifywise-monitoring

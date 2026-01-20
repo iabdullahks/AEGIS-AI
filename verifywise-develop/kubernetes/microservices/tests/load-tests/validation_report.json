@@ -1,0 +1,19 @@
+{
+  "timestamp": "2026-01-19T11:17:55.827Z",
+  "summary": {
+    "totalScenarios": 8,
+    "validScenarios": 8,
+    "invalidScenarios": 0,
+    "totalIssues": 0,
+    "totalRecommendations": 1
+  },
+  "issues": [],
+  "recommendations": [
+    {
+      "file": "report-generation.js",
+      "type": "optimization",
+      "message": "Consider using generateTestData() from config"
+    }
+  ],
+  "status": "passed"
+}

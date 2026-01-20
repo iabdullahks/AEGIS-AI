@@ -1,0 +1,227 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-service-config
+  namespace: verifywise
+data:
+  PORT: "3003"
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  CORS_ORIGIN: "https://verifywise.ai"
+  MLFLOW_ENABLED: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: model-service-secrets
+  namespace: verifywise
+type: Opaque
+stringData:
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "model_service_db"
+  DB_USER: "postgres"
+  DB_PASSWORD: "changeme"
+  RABBITMQ_HOST: "rabbitmq-service"
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: "guest"
+  RABBITMQ_PASSWORD: "guest"
+  SERVICE_REGISTRY_HOST: "consul-service"
+  SERVICE_REGISTRY_PORT: "8500"
+  CONFIG_SERVICE_HOST: "consul-service"
+  CONFIG_SERVICE_PORT: "8500"
+  MLFLOW_TRACKING_URI: "http://mlflow-service:5000"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-service
+  namespace: verifywise
+  labels:
+    app: model-service
+    version: v1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: model-service
+  template:
+    metadata:
+      labels:
+        app: model-service
+        version: v1
+    spec:
+      containers:
+      - name: model-service
+        image: verifywise/model-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3003
+          name: http
+        env:
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: model-service-config
+              key: PORT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: model-service-config
+              key: NODE_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: model-service-config
+              key: LOG_LEVEL
+        - name: CORS_ORIGIN
+          valueFrom:
+            configMapKeyRef:
+              name: model-service-config
+              key: CORS_ORIGIN
+        - name: MLFLOW_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: model-service-config
+              key: MLFLOW_ENABLED
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: DB_PASSWORD
+        - name: RABBITMQ_HOST
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: RABBITMQ_HOST
+        - name: RABBITMQ_PORT
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: RABBITMQ_PORT
+        - name: RABBITMQ_USER
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: RABBITMQ_USER
+        - name: RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: RABBITMQ_PASSWORD
+        - name: SERVICE_REGISTRY_HOST
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: SERVICE_REGISTRY_HOST
+        - name: SERVICE_REGISTRY_PORT
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: SERVICE_REGISTRY_PORT
+        - name: CONFIG_SERVICE_HOST
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: CONFIG_SERVICE_HOST
+        - name: CONFIG_SERVICE_PORT
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: CONFIG_SERVICE_PORT
+        - name: MLFLOW_TRACKING_URI
+          valueFrom:
+            secretKeyRef:
+              name: model-service-secrets
+              key: MLFLOW_TRACKING_URI
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /api/health/live
+            port: 3003
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/health/ready
+            port: 3003
+          initialDelaySeconds: 20
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-service
+  namespace: verifywise
+  labels:
+    app: model-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3003
+    targetPort: 3003
+    protocol: TCP
+    name: http
+  selector:
+    app: model-service
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: model-service-hpa
+  namespace: verifywise
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: model-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

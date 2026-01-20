@@ -1,0 +1,418 @@
+# Configuration Service using Consul KV
+# This file sets up Consul KV as the configuration backend and initializes default configurations
+
+---
+# Job to initialize Consul KV with default configurations
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-service-init
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration-init
+spec:
+  template:
+    metadata:
+      labels:
+        app: config-service
+        component: configuration-init
+    spec:
+      serviceAccountName: config-service-client
+      restartPolicy: OnFailure
+      initContainers:
+      # Wait for Consul to be ready
+      - name: wait-for-consul
+        image: busybox:1.35
+        command:
+        - sh
+        - -c
+        - |
+          echo "Waiting for Consul to be ready..."
+          until nc -z consul.verifywise-dev.svc.cluster.local 8500; do
+            echo "Consul is not ready yet. Waiting..."
+            sleep 5
+          done
+          echo "Consul is ready!"
+      containers:
+      - name: init-config
+        image: hashicorp/consul:1.17
+        env:
+        - name: CONSUL_HTTP_ADDR
+          value: "consul.verifywise-dev.svc.cluster.local:8500"
+        command:
+        - sh
+        - -c
+        - |
+          set -e
+          
+          echo "=========================================="
+          echo "Initializing Configuration Service"
+          echo "=========================================="
+          echo ""
+          
+          # Check Consul connectivity
+          echo "Checking Consul connectivity..."
+          if consul kv get config/initialized 2>/dev/null; then
+            echo "Configuration already initialized. Skipping..."
+            exit 0
+          fi
+          
+          echo "Initializing Consul KV with default configurations..."
+          echo ""
+          
+          # Global configurations
+          echo "Setting up global configurations..."
+          consul kv put config/global/database/connection_pool/min "2"
+          consul kv put config/global/database/connection_pool/max "10"
+          consul kv put config/global/database/connection_pool/idle_timeout "30000"
+          consul kv put config/global/database/retry/max_attempts "3"
+          consul kv put config/global/database/retry/backoff_ms "1000"
+          
+          consul kv put config/global/logging/level "info"
+          consul kv put config/global/logging/format "json"
+          consul kv put config/global/logging/outputs "console,file"
+          
+          consul kv put config/global/monitoring/metrics/enabled "true"
+          consul kv put config/global/monitoring/metrics/port "9090"
+          consul kv put config/global/monitoring/metrics/path "/metrics"
+          consul kv put config/global/monitoring/tracing/enabled "true"
+          consul kv put config/global/monitoring/tracing/sample_rate "0.1"
+          consul kv put config/global/monitoring/health_check/enabled "true"
+          consul kv put config/global/monitoring/health_check/port "8080"
+          consul kv put config/global/monitoring/health_check/path "/health"
+          
+          # Development environment configurations
+          echo "Setting up development environment configurations..."
+          consul kv put config/dev/environment "development"
+          consul kv put config/dev/debug "true"
+          consul kv put config/dev/log_level "debug"
+          
+          consul kv put config/dev/database/host "postgres.verifywise-dev.svc.cluster.local"
+          consul kv put config/dev/database/port "5432"
+          consul kv put config/dev/database/ssl_mode "disable"
+          consul kv put config/dev/database/max_connections "20"
+          
+          consul kv put config/dev/event_bus/host "rabbitmq.verifywise.svc.cluster.local"
+          consul kv put config/dev/event_bus/port "5672"
+          consul kv put config/dev/event_bus/vhost "/"
+          consul kv put config/dev/event_bus/exchange_type "topic"
+          consul kv put config/dev/event_bus/durable "true"
+          
+          consul kv put config/dev/service_registry/host "consul.verifywise-dev.svc.cluster.local"
+          consul kv put config/dev/service_registry/port "8500"
+          consul kv put config/dev/service_registry/health_check_interval "10s"
+          consul kv put config/dev/service_registry/deregister_after "30s"
+          
+          # Service-specific configurations
+          echo "Setting up service-specific configurations..."
+          
+          # Auth Service
+          consul kv put config/dev/auth-service/database/name "auth_db"
+          consul kv put config/dev/auth-service/jwt/expiration "3600"
+          consul kv put config/dev/auth-service/jwt/refresh_expiration "604800"
+          consul kv put config/dev/auth-service/oauth/enabled "true"
+          consul kv put config/dev/auth-service/session/timeout "1800"
+          
+          # Project Service
+          consul kv put config/dev/project-service/database/name "project_db"
+          consul kv put config/dev/project-service/features/ai_suggestions "true"
+          consul kv put config/dev/project-service/features/auto_assessment "false"
+          consul kv put config/dev/project-service/task/default_priority "medium"
+          
+          # Risk Service
+          consul kv put config/dev/risk-service/database/name "risk_db"
+          consul kv put config/dev/risk-service/scoring/algorithm "weighted"
+          consul kv put config/dev/risk-service/external_repos/mit/enabled "true"
+          consul kv put config/dev/risk-service/external_repos/ibm/enabled "true"
+          
+          # Model Service
+          consul kv put config/dev/model-service/database/name "model_db"
+          consul kv put config/dev/model-service/mlflow/enabled "true"
+          consul kv put config/dev/model-service/mlflow/tracking_uri "http://mlflow:5000"
+          
+          # Policy Service
+          consul kv put config/dev/policy-service/database/name "policy_db"
+          consul kv put config/dev/policy-service/approval/required "true"
+          consul kv put config/dev/policy-service/versioning/enabled "true"
+          
+          # Evaluation Service
+          consul kv put config/dev/evaluation-service/database/name "evaluation_db"
+          consul kv put config/dev/evaluation-service/frameworks/deepeval "true"
+          consul kv put config/dev/evaluation-service/frameworks/ragas "true"
+          
+          # Notification Service
+          consul kv put config/dev/notification-service/database/name "notification_db"
+          consul kv put config/dev/notification-service/email/enabled "true"
+          consul kv put config/dev/notification-service/slack/enabled "true"
+          consul kv put config/dev/notification-service/webhooks/enabled "true"
+          
+          # Reporting Service
+          consul kv put config/dev/reporting-service/database/name "reporting_db"
+          consul kv put config/dev/reporting-service/export/pdf "true"
+          consul kv put config/dev/reporting-service/export/docx "true"
+          consul kv put config/dev/reporting-service/cache/enabled "true"
+          consul kv put config/dev/reporting-service/cache/ttl "300"
+          
+          # Staging environment (placeholder)
+          echo "Setting up staging environment configurations..."
+          consul kv put config/staging/environment "staging"
+          consul kv put config/staging/debug "false"
+          consul kv put config/staging/log_level "info"
+          
+          # Production environment (placeholder)
+          echo "Setting up production environment configurations..."
+          consul kv put config/production/environment "production"
+          consul kv put config/production/debug "false"
+          consul kv put config/production/log_level "warn"
+          
+          # Mark as initialized
+          consul kv put config/initialized "true"
+          consul kv put config/initialized_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          
+          echo ""
+          echo "=========================================="
+          echo "Configuration Service initialized successfully!"
+          echo "=========================================="
+          echo ""
+          echo "Configuration structure:"
+          consul kv get -recurse config/ | head -20
+          echo "..."
+          echo ""
+          echo "Total keys created:"
+          consul kv get -keys config/ | wc -l
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "100m"
+          limits:
+            memory: "128Mi"
+            cpu: "200m"
+
+---
+# ConfigMap for configuration service client library
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-service-client-lib
+  namespace: verifywise-dev
+  labels:
+    app: config-service
+    component: configuration-client
+data:
+  config-client.ts: |
+    // Configuration Service Client Library
+    // This library provides a simple interface to retrieve configurations from Consul KV
+    
+    import axios from 'axios';
+    
+    export interface ConfigServiceOptions {
+      consulHost?: string;
+      consulPort?: number;
+      environment?: string;
+      serviceName: string;
+      watchEnabled?: boolean;
+      cacheEnabled?: boolean;
+      cacheTTL?: number;
+    }
+    
+    export class ConfigServiceClient {
+      private consulUrl: string;
+      private environment: string;
+      private serviceName: string;
+      private cache: Map<string, { value: any; timestamp: number }>;
+      private cacheTTL: number;
+      
+      constructor(options: ConfigServiceOptions) {
+        const host = options.consulHost || process.env.CONSUL_HOST || 'consul.verifywise-dev.svc.cluster.local';
+        const port = options.consulPort || parseInt(process.env.CONSUL_PORT || '8500');
+        this.consulUrl = `http://${host}:${port}`;
+        this.environment = options.environment || process.env.ENVIRONMENT || 'dev';
+        this.serviceName = options.serviceName;
+        this.cache = new Map();
+        this.cacheTTL = options.cacheTTL || 300000; // 5 minutes default
+      }
+      
+      async getConfig(key: string): Promise<any> {
+        const fullKey = `config/${this.environment}/${this.serviceName}/${key}`;
+        
+        // Check cache
+        const cached = this.cache.get(fullKey);
+        if (cached && Date.now() - cached.timestamp < this.cacheTTL) {
+          return cached.value;
+        }
+        
+        try {
+          const response = await axios.get(`${this.consulUrl}/v1/kv/${fullKey}?raw`);
+          const value = response.data;
+          
+          // Update cache
+          this.cache.set(fullKey, { value, timestamp: Date.now() });
+          
+          return value;
+        } catch (error) {
+          console.error(`Failed to retrieve config key: ${fullKey}`, error);
+          throw error;
+        }
+      }
+      
+      async getGlobalConfig(key: string): Promise<any> {
+        const fullKey = `config/global/${key}`;
+        
+        try {
+          const response = await axios.get(`${this.consulUrl}/v1/kv/${fullKey}?raw`);
+          return response.data;
+        } catch (error) {
+          console.error(`Failed to retrieve global config key: ${fullKey}`, error);
+          throw error;
+        }
+      }
+      
+      async getAllConfigs(): Promise<Record<string, any>> {
+        const configs: Record<string, any> = {};
+        
+        // Get global configs
+        const globalKeys = await this.listKeys('config/global/');
+        for (const key of globalKeys) {
+          const value = await this.getGlobalConfig(key.replace('config/global/', ''));
+          configs[key] = value;
+        }
+        
+        // Get service-specific configs
+        const serviceKeys = await this.listKeys(`config/${this.environment}/${this.serviceName}/`);
+        for (const key of serviceKeys) {
+          const value = await this.getConfig(key.replace(`config/${this.environment}/${this.serviceName}/`, ''));
+          configs[key] = value;
+        }
+        
+        return configs;
+      }
+      
+      private async listKeys(prefix: string): Promise<string[]> {
+        try {
+          const response = await axios.get(`${this.consulUrl}/v1/kv/${prefix}?keys`);
+          return response.data || [];
+        } catch (error) {
+          console.error(`Failed to list keys with prefix: ${prefix}`, error);
+          return [];
+        }
+      }
+      
+      async watchConfig(key: string, callback: (value: any) => void): Promise<void> {
+        const fullKey = `config/${this.environment}/${this.serviceName}/${key}`;
+        let index = 0;
+        
+        const watch = async () => {
+          try {
+            const response = await axios.get(
+              `${this.consulUrl}/v1/kv/${fullKey}?wait=30s&index=${index}`,
+              { timeout: 35000 }
+            );
+            
+            if (response.headers['x-consul-index']) {
+              const newIndex = parseInt(response.headers['x-consul-index']);
+              if (newIndex > index) {
+                index = newIndex;
+                const value = Buffer.from(response.data[0].Value, 'base64').toString();
+                callback(value);
+              }
+            }
+            
+            // Continue watching
+            setTimeout(watch, 0);
+          } catch (error) {
+            console.error(`Error watching config key: ${fullKey}`, error);
+            // Retry after delay
+            setTimeout(watch, 5000);
+          }
+        };
+        
+        watch();
+      }
+    }
+  
+  config-client.py: |
+    # Configuration Service Client Library (Python)
+    # This library provides a simple interface to retrieve configurations from Consul KV
+    
+    import os
+    import requests
+    from typing import Any, Dict, Optional
+    from datetime import datetime, timedelta
+    
+    class ConfigServiceClient:
+        def __init__(
+            self,
+            service_name: str,
+            consul_host: Optional[str] = None,
+            consul_port: Optional[int] = None,
+            environment: Optional[str] = None,
+            cache_ttl: int = 300
+        ):
+            host = consul_host or os.getenv('CONSUL_HOST', 'consul.verifywise-dev.svc.cluster.local')
+            port = consul_port or int(os.getenv('CONSUL_PORT', '8500'))
+            self.consul_url = f"http://{host}:{port}"
+            self.environment = environment or os.getenv('ENVIRONMENT', 'dev')
+            self.service_name = service_name
+            self.cache: Dict[str, tuple[Any, datetime]] = {}
+            self.cache_ttl = timedelta(seconds=cache_ttl)
+        
+        def get_config(self, key: str) -> Any:
+            full_key = f"config/{self.environment}/{self.service_name}/{key}"
+            
+            # Check cache
+            if full_key in self.cache:
+                value, timestamp = self.cache[full_key]
+                if datetime.now() - timestamp < self.cache_ttl:
+                    return value
+            
+            try:
+                response = requests.get(f"{self.consul_url}/v1/kv/{full_key}?raw")
+                response.raise_for_status()
+                value = response.text
+                
+                # Update cache
+                self.cache[full_key] = (value, datetime.now())
+                
+                return value
+            except requests.RequestException as e:
+                print(f"Failed to retrieve config key: {full_key}", e)
+                raise
+        
+        def get_global_config(self, key: str) -> Any:
+            full_key = f"config/global/{key}"
+            
+            try:
+                response = requests.get(f"{self.consul_url}/v1/kv/{full_key}?raw")
+                response.raise_for_status()
+                return response.text
+            except requests.RequestException as e:
+                print(f"Failed to retrieve global config key: {full_key}", e)
+                raise
+        
+        def get_all_configs(self) -> Dict[str, Any]:
+            configs = {}
+            
+            # Get global configs
+            global_keys = self._list_keys('config/global/')
+            for key in global_keys:
+                value = self.get_global_config(key.replace('config/global/', ''))
+                configs[key] = value
+            
+            # Get service-specific configs
+            service_keys = self._list_keys(f"config/{self.environment}/{self.service_name}/")
+            for key in service_keys:
+                value = self.get_config(key.replace(f"config/{self.environment}/{self.service_name}/", ''))
+                configs[key] = value
+            
+            return configs
+        
+        def _list_keys(self, prefix: str) -> list:
+            try:
+                response = requests.get(f"{self.consul_url}/v1/kv/{prefix}?keys")
+                response.raise_for_status()
+                return response.json() or []
+            except requests.RequestException as e:
+                print(f"Failed to list keys with prefix: {prefix}", e)
+                return []
+

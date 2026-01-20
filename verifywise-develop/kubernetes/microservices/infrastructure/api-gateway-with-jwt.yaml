@@ -1,0 +1,459 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-jwt-config
+  namespace: verifywise-dev
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+
+    # Load OpenResty modules
+    env JWT_SECRET;
+    env FEATURE_FLAG_AUTH_SERVICE_ENABLED;
+
+    events {
+        worker_connections 1024;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+
+        # Lua package path for JWT validation
+        lua_package_path "/etc/nginx/lua/?.lua;;";
+        lua_shared_dict jwt_cache 10m;
+
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        'rt=$request_time uct="$upstream_connect_time" '
+                        'uht="$upstream_header_time" urt="$upstream_response_time" '
+                        'user_id="$http_x_user_id"';
+
+        access_log /var/log/nginx/access.log main;
+
+        sendfile on;
+        tcp_nopush on;
+        tcp_nodelay on;
+        keepalive_timeout 65;
+        types_hash_max_size 2048;
+
+        # Rate limiting zones
+        limit_req_zone $binary_remote_addr zone=api_limit:10m rate=100r/m;
+        limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=20r/m;
+
+        # Upstream services
+        upstream auth_service {
+            server auth-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream monolith_backend {
+            server backend-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream project_service {
+            server project-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream risk_service {
+            server risk-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream model_service {
+            server model-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream policy_service {
+            server policy-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream evaluation_service {
+            server evaluation-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream notification_service {
+            server notification-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        upstream reporting_service {
+            server reporting-service.verifywise-dev.svc.cluster.local:80;
+            keepalive 32;
+        }
+
+        server {
+            listen 80;
+            server_name _;
+
+            # Health check endpoint
+            location /health {
+                access_log off;
+                return 200 "healthy\n";
+                add_header Content-Type text/plain;
+            }
+
+            # CORS configuration
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS, PATCH' always;
+            add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, X-Requested-With, X-User-ID, X-User-Email, X-User-Roles' always;
+            add_header 'Access-Control-Max-Age' 1728000 always;
+            add_header 'Access-Control-Expose-Headers' 'X-Request-ID' always;
+
+            # Handle preflight requests
+            if ($request_method = 'OPTIONS') {
+                return 204;
+            }
+
+            # Auth Service routes with feature flag support
+            location ~ ^/api/auth {
+                limit_req zone=auth_limit burst=10 nodelay;
+                
+                # Feature flag check - route to Auth Service or Monolith
+                set $auth_backend "auth_service";
+                set_by_lua_block $auth_backend {
+                    local feature_flag = os.getenv("FEATURE_FLAG_AUTH_SERVICE_ENABLED")
+                    if feature_flag == "false" then
+                        return "monolith_backend"
+                    end
+                    return "auth_service"
+                }
+                
+                proxy_pass http://$auth_backend;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                
+                # Timeout settings
+                proxy_connect_timeout 5s;
+                proxy_send_timeout 60s;
+                proxy_read_timeout 60s;
+            }
+
+            # User management routes with JWT validation and feature flag
+            location ~ ^/api/users {
+                limit_req zone=auth_limit burst=10 nodelay;
+                
+                # JWT validation for protected endpoints
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    if jwt_validator.requires_auth() then
+                        jwt_validator.validate()
+                    end
+                }
+                
+                # Feature flag check
+                set $user_backend "auth_service";
+                set_by_lua_block $user_backend {
+                    local feature_flag = os.getenv("FEATURE_FLAG_AUTH_SERVICE_ENABLED")
+                    if feature_flag == "false" then
+                        return "monolith_backend"
+                    end
+                    return "auth_service"
+                }
+                
+                proxy_pass http://$user_backend;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                
+                # Forward user context headers
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+                
+                # Timeout settings
+                proxy_connect_timeout 5s;
+                proxy_send_timeout 60s;
+                proxy_read_timeout 60s;
+            }
+
+            # Project Service routes with JWT validation
+            location ~ ^/api/(projects|assessments|tasks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://project_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Risk Service routes with JWT validation
+            location ~ ^/api/(risks|vendors) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://risk_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Model Service routes with JWT validation
+            location ~ ^/api/models {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://model_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Policy Service routes with JWT validation
+            location ~ ^/api/(policies|policy-templates|compliance-frameworks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://policy_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Evaluation Service routes with JWT validation
+            location ~ ^/api/(evaluations|test-suites|benchmarks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://evaluation_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Notification Service routes with JWT validation
+            location ~ ^/api/(notifications|integrations|webhooks|automation-rules) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://notification_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Reporting Service routes with JWT validation
+            location ~ ^/api/(reports|dashboard|activity-logs|metrics) {
+                limit_req zone=api_limit burst=20 nodelay;
+                
+                # JWT validation
+                access_by_lua_block {
+                    local jwt_validator = require "api-gateway-jwt-validation"
+                    jwt_validator.validate()
+                }
+                
+                proxy_pass http://reporting_service;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+                proxy_set_header X-User-ID $http_x_user_id;
+                proxy_set_header X-User-Email $http_x_user_email;
+                proxy_set_header X-User-Roles $http_x_user_roles;
+            }
+
+            # Default route - return 404
+            location / {
+                return 404 '{"error": "Not Found", "message": "The requested endpoint does not exist"}';
+                add_header Content-Type application/json;
+            }
+        }
+    }
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-lua-scripts
+  namespace: verifywise-dev
+data:
+  api-gateway-jwt-validation.lua: |
+    -- JWT Validation Module for API Gateway
+    local jwt = require "resty.jwt"
+    local cjson = require "cjson"
+
+    local _M = {}
+
+    -- Get JWT secret from environment or config
+    local function get_jwt_secret()
+        return os.getenv("JWT_SECRET") or "your-secret-key-change-in-production"
+    end
+
+    -- Extract token from Authorization header
+    local function extract_token()
+        local auth_header = ngx.var.http_authorization
+        if not auth_header then
+            return nil, "Missing Authorization header"
+        end
+        
+        local _, _, token = string.find(auth_header, "Bearer%s+(.+)")
+        if not token then
+            return nil, "Invalid Authorization header format"
+        end
+        
+        return token, nil
+    end
+
+    -- Validate JWT token
+    function _M.validate()
+        -- Extract token from header
+        local token, err = extract_token()
+        if err then
+            ngx.status = ngx.HTTP_UNAUTHORIZED
+            ngx.header.content_type = "application/json"
+            ngx.say(cjson.encode({
+                error = "Unauthorized",
+                message = err
+            }))
+            return ngx.exit(ngx.HTTP_UNAUTHORIZED)
+        end
+        
+        -- Verify JWT token
+        local jwt_secret = get_jwt_secret()
+        local jwt_obj = jwt:verify(jwt_secret, token)
+        
+        if not jwt_obj.verified then
+            ngx.status = ngx.HTTP_UNAUTHORIZED
+            ngx.header.content_type = "application/json"
+            ngx.say(cjson.encode({
+                error = "Unauthorized",
+                message = "Invalid or expired token",
+                reason = jwt_obj.reason
+            }))
+            return ngx.exit(ngx.HTTP_UNAUTHORIZED)
+        end
+        
+        -- Set user context headers for downstream services
+        local payload = jwt_obj.payload
+        if payload.userId then
+            ngx.req.set_header("X-User-ID", payload.userId)
+        end
+        if payload.email then
+            ngx.req.set_header("X-User-Email", payload.email)
+        end
+        if payload.roles then
+            ngx.req.set_header("X-User-Roles", cjson.encode(payload.roles))
+        end
+        
+        -- Continue to upstream service
+        return
+    end
+
+    -- Check if endpoint requires authentication
+    function _M.requires_auth()
+        local uri = ngx.var.uri
+        
+        -- Public endpoints that don't require authentication
+        local public_endpoints = {
+            "^/api/auth/login$",
+            "^/api/auth/register$",
+            "^/api/auth/forgot%-password$",
+            "^/api/auth/reset%-password$",
+            "^/api/auth/oauth/",
+            "^/health$"
+        }
+        
+        for _, pattern in ipairs(public_endpoints) do
+            if string.match(uri, pattern) then
+                return false
+            end
+        end
+        
+        return true
+    end
+
+    return _M

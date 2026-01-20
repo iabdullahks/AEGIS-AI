@@ -1,0 +1,502 @@
+# Production Backup and Disaster Recovery Configuration
+# Comprehensive backup strategy for all critical data and configurations
+
+---
+# Backup Storage Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-config
+  namespace: verifywise-prod
+  labels:
+    app: backup-system
+    environment: production
+data:
+  # Backup destinations
+  S3_BUCKET: "verifywise-backups-prod"
+  S3_REGION: "us-west-2"
+  BACKUP_RETENTION_DAYS: "30"
+  ARCHIVE_RETENTION_DAYS: "365"
+  
+  # Backup schedules
+  DATABASE_BACKUP_SCHEDULE: "0 2 * * *"  # Daily at 2 AM
+  CONFIG_BACKUP_SCHEDULE: "0 3 * * *"    # Daily at 3 AM
+  VOLUME_BACKUP_SCHEDULE: "0 4 * * 0"    # Weekly on Sunday at 4 AM
+  
+  # Notification settings
+  SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/..."
+  EMAIL_NOTIFICATIONS: "ops@verifywise.ai"
+
+---
+# Database Backup CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: database-backup
+  namespace: verifywise-prod
+  labels:
+    app: database-backup
+    component: backup
+spec:
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: database-backup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: backup-service-account
+          containers:
+          - name: postgres-backup
+            image: postgres:15-alpine
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              # Create backup directory
+              mkdir -p /backup/postgres
+              
+              # Database list
+              DATABASES="auth_service_db project_service_db risk_service_db model_service_db policy_service_db evaluation_service_db notification_service_db reporting_service_db"
+              
+              # Backup each database
+              for db in $DATABASES; do
+                echo "Backing up database: $db"
+                pg_dump -h $POSTGRES_HOST -U $POSTGRES_USER -d $db --no-password --verbose \
+                  --format=custom --compress=9 \
+                  --file=/backup/postgres/${db}_$(date +%Y%m%d_%H%M%S).dump
+                
+                if [ $? -eq 0 ]; then
+                  echo "Successfully backed up $db"
+                else
+                  echo "Failed to backup $db"
+                  exit 1
+                fi
+              done
+              
+              # Upload to S3
+              echo "Uploading backups to S3..."
+              aws s3 sync /backup/postgres/ s3://$S3_BUCKET/postgres/$(date +%Y/%m/%d)/ \
+                --storage-class STANDARD_IA
+              
+              # Cleanup old local backups
+              find /backup/postgres -name "*.dump" -mtime +1 -delete
+              
+              # Send notification
+              curl -X POST -H 'Content-type: application/json' \
+                --data "{\"text\":\"✅ Database backup completed successfully for $(date)\"}" \
+                $SLACK_WEBHOOK_URL
+            env:
+            - name: POSTGRES_HOST
+              value: "postgres-service.verifywise-data.svc.cluster.local"
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: database-secrets
+                  key: postgres-password
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_BUCKET
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_REGION
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: SECRET_ACCESS_KEY
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: SLACK_WEBHOOK_URL
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            resources:
+              requests:
+                memory: "512Mi"
+                cpu: "250m"
+              limits:
+                memory: "1Gi"
+                cpu: "500m"
+          volumes:
+          - name: backup-storage
+            emptyDir:
+              sizeLimit: 10Gi
+
+---
+# Configuration Backup CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: config-backup
+  namespace: verifywise-prod
+  labels:
+    app: config-backup
+    component: backup
+spec:
+  schedule: "0 3 * * *"  # Daily at 3 AM
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: config-backup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: backup-service-account
+          containers:
+          - name: config-backup
+            image: bitnami/kubectl:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              # Create backup directory
+              mkdir -p /backup/configs
+              
+              # Backup ConfigMaps
+              echo "Backing up ConfigMaps..."
+              kubectl get configmaps -n verifywise-prod -o yaml > /backup/configs/configmaps_$(date +%Y%m%d_%H%M%S).yaml
+              kubectl get configmaps -n verifywise-infra -o yaml > /backup/configs/infra-configmaps_$(date +%Y%m%d_%H%M%S).yaml
+              
+              # Backup Secrets (metadata only, not values)
+              echo "Backing up Secret metadata..."
+              kubectl get secrets -n verifywise-prod -o yaml | \
+                sed 's/data:/# data:/g' | \
+                sed 's/stringData:/# stringData:/g' > /backup/configs/secrets-metadata_$(date +%Y%m%d_%H%M%S).yaml
+              
+              # Backup Service configurations
+              echo "Backing up Services..."
+              kubectl get services -n verifywise-prod -o yaml > /backup/configs/services_$(date +%Y%m%d_%H%M%S).yaml
+              
+              # Backup Ingress configurations
+              echo "Backing up Ingress..."
+              kubectl get ingress -n verifywise-prod -o yaml > /backup/configs/ingress_$(date +%Y%m%d_%H%M%S).yaml
+              
+              # Backup NetworkPolicies
+              echo "Backing up NetworkPolicies..."
+              kubectl get networkpolicies -n verifywise-prod -o yaml > /backup/configs/networkpolicies_$(date +%Y%m%d_%H%M%S).yaml
+              
+              # Upload to S3
+              echo "Uploading config backups to S3..."
+              aws s3 sync /backup/configs/ s3://$S3_BUCKET/configs/$(date +%Y/%m/%d)/ \
+                --storage-class STANDARD_IA
+              
+              # Cleanup old local backups
+              find /backup/configs -name "*.yaml" -mtime +1 -delete
+              
+              # Send notification
+              curl -X POST -H 'Content-type: application/json' \
+                --data "{\"text\":\"✅ Configuration backup completed successfully for $(date)\"}" \
+                $SLACK_WEBHOOK_URL
+            env:
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_BUCKET
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_REGION
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: SECRET_ACCESS_KEY
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: SLACK_WEBHOOK_URL
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            resources:
+              requests:
+                memory: "256Mi"
+                cpu: "100m"
+              limits:
+                memory: "512Mi"
+                cpu: "200m"
+          volumes:
+          - name: backup-storage
+            emptyDir:
+              sizeLimit: 1Gi
+
+---
+# Volume Snapshot Backup CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: volume-snapshot-backup
+  namespace: verifywise-prod
+  labels:
+    app: volume-backup
+    component: backup
+spec:
+  schedule: "0 4 * * 0"  # Weekly on Sunday at 4 AM
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: volume-backup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: backup-service-account
+          containers:
+          - name: volume-backup
+            image: bitnami/kubectl:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              # Get all PVCs in production namespaces
+              NAMESPACES="verifywise-prod verifywise-data verifywise-infra verifywise-monitoring"
+              
+              for ns in $NAMESPACES; do
+                echo "Creating snapshots for PVCs in namespace: $ns"
+                
+                # Get all PVCs in the namespace
+                kubectl get pvc -n $ns -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | while read pvc; do
+                  if [ ! -z "$pvc" ]; then
+                    echo "Creating snapshot for PVC: $pvc"
+                    
+                    # Create VolumeSnapshot
+                    cat <<EOF | kubectl apply -f -
+              apiVersion: snapshot.storage.k8s.io/v1
+              kind: VolumeSnapshot
+              metadata:
+                name: ${pvc}-snapshot-$(date +%Y%m%d-%H%M%S)
+                namespace: $ns
+                labels:
+                  backup-type: scheduled
+                  source-pvc: $pvc
+              spec:
+                source:
+                  persistentVolumeClaimName: $pvc
+                volumeSnapshotClassName: csi-aws-vsc
+              EOF
+                  fi
+                done
+              done
+              
+              # Cleanup old snapshots (keep last 4 weekly snapshots)
+              for ns in $NAMESPACES; do
+                echo "Cleaning up old snapshots in namespace: $ns"
+                kubectl get volumesnapshots -n $ns -l backup-type=scheduled \
+                  --sort-by=.metadata.creationTimestamp -o name | head -n -4 | \
+                  xargs -r kubectl delete -n $ns
+              done
+              
+              # Send notification
+              curl -X POST -H 'Content-type: application/json' \
+                --data "{\"text\":\"✅ Volume snapshot backup completed successfully for $(date)\"}" \
+                $SLACK_WEBHOOK_URL
+            env:
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: SLACK_WEBHOOK_URL
+            resources:
+              requests:
+                memory: "128Mi"
+                cpu: "100m"
+              limits:
+                memory: "256Mi"
+                cpu: "200m"
+
+---
+# Backup Cleanup CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-cleanup
+  namespace: verifywise-prod
+  labels:
+    app: backup-cleanup
+    component: backup
+spec:
+  schedule: "0 6 * * 0"  # Weekly on Sunday at 6 AM
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: backup-cleanup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: backup-service-account
+          containers:
+          - name: backup-cleanup
+            image: amazon/aws-cli:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              # Cleanup old database backups (keep 30 days)
+              echo "Cleaning up old database backups..."
+              aws s3 ls s3://$S3_BUCKET/postgres/ --recursive | \
+                awk '$1 < "'$(date -d '30 days ago' '+%Y-%m-%d')'" {print $4}' | \
+                xargs -r -I {} aws s3 rm s3://$S3_BUCKET/{}
+              
+              # Cleanup old config backups (keep 30 days)
+              echo "Cleaning up old config backups..."
+              aws s3 ls s3://$S3_BUCKET/configs/ --recursive | \
+                awk '$1 < "'$(date -d '30 days ago' '+%Y-%m-%d')'" {print $4}' | \
+                xargs -r -I {} aws s3 rm s3://$S3_BUCKET/{}
+              
+              # Move old backups to archive storage (after 30 days, keep for 1 year)
+              echo "Archiving old backups..."
+              aws s3 ls s3://$S3_BUCKET/ --recursive | \
+                awk '$1 < "'$(date -d '30 days ago' '+%Y-%m-%d')'" && $1 > "'$(date -d '365 days ago' '+%Y-%m-%d')'" {print $4}' | \
+                xargs -r -I {} aws s3 cp s3://$S3_BUCKET/{} s3://$S3_BUCKET/{} --storage-class GLACIER
+              
+              # Delete very old backups (older than 1 year)
+              echo "Deleting very old backups..."
+              aws s3 ls s3://$S3_BUCKET/ --recursive | \
+                awk '$1 < "'$(date -d '365 days ago' '+%Y-%m-%d')'" {print $4}' | \
+                xargs -r -I {} aws s3 rm s3://$S3_BUCKET/{}
+              
+              # Send notification
+              curl -X POST -H 'Content-type: application/json' \
+                --data "{\"text\":\"✅ Backup cleanup completed successfully for $(date)\"}" \
+                $SLACK_WEBHOOK_URL
+            env:
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_BUCKET
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: S3_REGION
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: SECRET_ACCESS_KEY
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-config
+                  key: SLACK_WEBHOOK_URL
+            resources:
+              requests:
+                memory: "128Mi"
+                cpu: "100m"
+              limits:
+                memory: "256Mi"
+                cpu: "200m"
+
+---
+# Backup Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-service-account
+  namespace: verifywise-prod
+  labels:
+    app: backup-system
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT-ID:role/verifywise-backup-role
+
+---
+# Backup Role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: verifywise-prod
+  name: backup-role
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets", "services", "persistentvolumeclaims"]
+  verbs: ["get", "list"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "networkpolicies"]
+  verbs: ["get", "list"]
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: ["volumesnapshots"]
+  verbs: ["create", "get", "list", "delete"]
+
+---
+# Backup RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-rolebinding
+  namespace: verifywise-prod
+subjects:
+- kind: ServiceAccount
+  name: backup-service-account
+  namespace: verifywise-prod
+roleRef:
+  kind: Role
+  name: backup-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# Backup Credentials Secret
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backup-credentials
+  namespace: verifywise-prod
+type: Opaque
+stringData:
+  ACCESS_KEY_ID: REPLACE_WITH_EXTERNAL_SECRET_REF
+  SECRET_ACCESS_KEY: REPLACE_WITH_EXTERNAL_SECRET_REF

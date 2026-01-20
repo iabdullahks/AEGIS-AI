@@ -1,0 +1,335 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: risk-service-config
+  namespace: verifywise
+data:
+  PORT: "3004"
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  CORS_ORIGIN: "https://verifywise.ai"
+  SERVICE_NAME: "risk-service"
+  PROMETHEUS_PORT: "9090"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: risk-service-secrets
+  namespace: verifywise
+type: Opaque
+stringData:
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "risk_service_db"
+  DB_USER: "postgres"
+  DB_PASSWORD: "changeme"
+  DB_POOL_MAX: "20"
+  DB_POOL_MIN: "5"
+  RABBITMQ_HOST: "rabbitmq-service"
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: "guest"
+  RABBITMQ_PASSWORD: "guest"
+  RABBITMQ_VHOST: "/"
+  RABBITMQ_EXCHANGE: "verifywise.events"
+  SERVICE_REGISTRY_HOST: "consul-service"
+  SERVICE_REGISTRY_PORT: "8500"
+  CONFIG_SERVICE_HOST: "consul-service"
+  CONFIG_SERVICE_PORT: "8500"
+  CONFIG_SERVICE_PREFIX: "verifywise/risk-service"
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ""
+  REDIS_DB: "0"
+  JWT_SECRET: "your-jwt-secret-here-change-in-production"
+  API_RATE_LIMIT: "100"
+  MIT_RISK_REPO_URL: ""
+  IBM_RISK_REPO_URL: ""
+  RISK_REPO_API_KEY: ""
+  JAEGER_AGENT_HOST: "jaeger-agent"
+  JAEGER_AGENT_PORT: "6831"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-service
+  namespace: verifywise
+  labels:
+    app: risk-service
+    version: v1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: risk-service
+  template:
+    metadata:
+      labels:
+        app: risk-service
+        version: v1
+    spec:
+      containers:
+      - name: risk-service
+        image: verifywise/risk-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3004
+          name: http
+        - containerPort: 9090
+          name: metrics
+        env:
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: PORT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: NODE_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: LOG_LEVEL
+        - name: LOG_FORMAT
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: LOG_FORMAT
+        - name: CORS_ORIGIN
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: CORS_ORIGIN
+        - name: SERVICE_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: SERVICE_NAME
+        - name: PROMETHEUS_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: risk-service-config
+              key: PROMETHEUS_PORT
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_PASSWORD
+        - name: DB_POOL_MAX
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_POOL_MAX
+        - name: DB_POOL_MIN
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: DB_POOL_MIN
+        - name: RABBITMQ_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_HOST
+        - name: RABBITMQ_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_PORT
+        - name: RABBITMQ_USER
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_USER
+        - name: RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_PASSWORD
+        - name: RABBITMQ_VHOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_VHOST
+        - name: RABBITMQ_EXCHANGE
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RABBITMQ_EXCHANGE
+        - name: SERVICE_REGISTRY_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: SERVICE_REGISTRY_HOST
+        - name: SERVICE_REGISTRY_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: SERVICE_REGISTRY_PORT
+        - name: CONFIG_SERVICE_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: CONFIG_SERVICE_HOST
+        - name: CONFIG_SERVICE_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: CONFIG_SERVICE_PORT
+        - name: CONFIG_SERVICE_PREFIX
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: CONFIG_SERVICE_PREFIX
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: REDIS_HOST
+        - name: REDIS_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: REDIS_PORT
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: REDIS_PASSWORD
+        - name: REDIS_DB
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: REDIS_DB
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: JWT_SECRET
+        - name: API_RATE_LIMIT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: API_RATE_LIMIT
+        - name: MIT_RISK_REPO_URL
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: MIT_RISK_REPO_URL
+        - name: IBM_RISK_REPO_URL
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: IBM_RISK_REPO_URL
+        - name: RISK_REPO_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: RISK_REPO_API_KEY
+        - name: JAEGER_AGENT_HOST
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: JAEGER_AGENT_HOST
+        - name: JAEGER_AGENT_PORT
+          valueFrom:
+            secretKeyRef:
+              name: risk-service-secrets
+              key: JAEGER_AGENT_PORT
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3004
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3004
+          initialDelaySeconds: 20
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk-service
+  namespace: verifywise
+  labels:
+    app: risk-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3004
+    targetPort: 3004
+    protocol: TCP
+    name: http
+  - port: 9090
+    targetPort: 9090
+    protocol: TCP
+    name: metrics
+  selector:
+    app: risk-service
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: risk-service-hpa
+  namespace: verifywise
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: risk-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

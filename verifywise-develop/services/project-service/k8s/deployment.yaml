@@ -1,0 +1,211 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: verifywise
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: project-service-config
+  namespace: verifywise
+data:
+  PORT: "3003"
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  CORS_ORIGIN: "https://verifywise.ai"
+  SERVICE_NAME: "project-service"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: project-service-secrets
+  namespace: verifywise
+type: Opaque
+stringData:
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "project_service_db"
+  DB_USER: "postgres"
+  DB_PASSWORD: "changeme"
+  RABBITMQ_URL: "amqp://rabbitmq-service:5672"
+  RABBITMQ_EXCHANGE: "verifywise_events"
+  CONSUL_HOST: "consul-service"
+  CONSUL_PORT: "8500"
+  CONFIG_SERVICE_URL: "http://consul-service:8888"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: project-service
+  namespace: verifywise
+  labels:
+    app: project-service
+    version: v1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: project-service
+  template:
+    metadata:
+      labels:
+        app: project-service
+        version: v1
+    spec:
+      containers:
+      - name: project-service
+        image: verifywise/project-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3003
+          name: http
+        env:
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: project-service-config
+              key: PORT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: project-service-config
+              key: NODE_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: project-service-config
+              key: LOG_LEVEL
+        - name: CORS_ORIGIN
+          valueFrom:
+            configMapKeyRef:
+              name: project-service-config
+              key: CORS_ORIGIN
+        - name: SERVICE_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: project-service-config
+              key: SERVICE_NAME
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: DB_PASSWORD
+        - name: RABBITMQ_URL
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: RABBITMQ_URL
+        - name: RABBITMQ_EXCHANGE
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: RABBITMQ_EXCHANGE
+        - name: CONSUL_HOST
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: CONSUL_HOST
+        - name: CONSUL_PORT
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: CONSUL_PORT
+        - name: CONFIG_SERVICE_URL
+          valueFrom:
+            secretKeyRef:
+              name: project-service-secrets
+              key: CONFIG_SERVICE_URL
+        - name: SERVICE_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: SERVICE_ID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3003
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3003
+          initialDelaySeconds: 20
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: project-service
+  namespace: verifywise
+  labels:
+    app: project-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3003
+    targetPort: 3003
+    protocol: TCP
+    name: http
+  selector:
+    app: project-service
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: project-service-hpa
+  namespace: verifywise
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: project-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

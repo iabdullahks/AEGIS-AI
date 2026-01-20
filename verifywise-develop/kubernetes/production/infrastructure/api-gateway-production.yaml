@@ -1,0 +1,373 @@
+# Production API Gateway Configuration
+# High availability Kong deployment with JWT validation and rate limiting
+
+---
+# Kong ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kong-config
+  namespace: verifywise-infra
+  labels:
+    app: kong
+    environment: production
+data:
+  kong.conf: |
+    # Database
+    database = postgres
+    pg_host = postgres-service.verifywise-data.svc.cluster.local
+    pg_port = 5432
+    pg_database = kong
+    pg_user = kong
+    pg_ssl = on
+    pg_ssl_verify = on
+    
+    # Logging
+    log_level = info
+    access_log = /dev/stdout
+    error_log = /dev/stderr
+    
+    # Performance
+    worker_processes = auto
+    worker_connections = 1024
+    
+    # Security
+    ssl_cert = /etc/kong/ssl/tls.crt
+    ssl_cert_key = /etc/kong/ssl/tls.key
+    ssl_protocols = TLSv1.2 TLSv1.3
+    ssl_ciphers = ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384
+    
+    # Plugins
+    plugins = bundled,jwt,rate-limiting,cors,prometheus,request-transformer,response-transformer
+    
+    # Admin API
+    admin_listen = 0.0.0.0:8001 ssl
+    admin_ssl_cert = /etc/kong/ssl/tls.crt
+    admin_ssl_cert_key = /etc/kong/ssl/tls.key
+    
+    # Proxy
+    proxy_listen = 0.0.0.0:8000 ssl, 0.0.0.0:8443 ssl http2
+    
+    # Status
+    status_listen = 0.0.0.0:8100
+
+---
+# Kong Database Migration Job
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kong-migration
+  namespace: verifywise-infra
+  labels:
+    app: kong
+    component: migration
+spec:
+  template:
+    metadata:
+      labels:
+        app: kong
+        component: migration
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: kong-migration
+        image: kong:3.4.2-alpine
+        command: ["kong", "migrations", "bootstrap"]
+        env:
+        - name: KONG_DATABASE
+          value: "postgres"
+        - name: KONG_PG_HOST
+          value: "postgres-service.verifywise-data.svc.cluster.local"
+        - name: KONG_PG_PORT
+          value: "5432"
+        - name: KONG_PG_DATABASE
+          value: "kong"
+        - name: KONG_PG_USER
+          value: "kong"
+        - name: KONG_PG_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: kong-postgres-secret
+              key: password
+
+---
+# Kong Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong
+  namespace: verifywise-infra
+  labels:
+    app: kong
+    environment: production
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: kong
+  template:
+    metadata:
+      labels:
+        app: kong
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8100"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: verifywise-infra-account
+      containers:
+      - name: kong
+        image: kong:3.4.2-alpine
+        ports:
+        - containerPort: 8000
+          name: proxy
+        - containerPort: 8443
+          name: proxy-ssl
+        - containerPort: 8001
+          name: admin
+        - containerPort: 8100
+          name: metrics
+        env:
+        - name: KONG_DATABASE
+          value: "postgres"
+        - name: KONG_PG_HOST
+          value: "postgres-service.verifywise-data.svc.cluster.local"
+        - name: KONG_PG_PORT
+          value: "5432"
+        - name: KONG_PG_DATABASE
+          value: "kong"
+        - name: KONG_PG_USER
+          value: "kong"
+        - name: KONG_PG_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: kong-postgres-secret
+              key: password
+        - name: KONG_PROXY_ACCESS_LOG
+          value: "/dev/stdout"
+        - name: KONG_ADMIN_ACCESS_LOG
+          value: "/dev/stdout"
+        - name: KONG_PROXY_ERROR_LOG
+          value: "/dev/stderr"
+        - name: KONG_ADMIN_ERROR_LOG
+          value: "/dev/stderr"
+        - name: KONG_LOG_LEVEL
+          value: "info"
+        volumeMounts:
+        - name: kong-config
+          mountPath: /etc/kong
+        - name: tls-certs
+          mountPath: /etc/kong/ssl
+          readOnly: true
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /status
+            port: 8100
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /status
+            port: 8100
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+      volumes:
+      - name: kong-config
+        configMap:
+          name: kong-config
+      - name: tls-certs
+        secret:
+          secretName: verifywise-tls
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - kong
+              topologyKey: kubernetes.io/hostname
+
+---
+# Kong Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong-proxy
+  namespace: verifywise-infra
+  labels:
+    app: kong
+    component: proxy
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: "arn:aws:acm:region:account:certificate/cert-id"
+    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "https"
+    service.beta.kubernetes.io/aws-load-balancer-backend-protocol: "tcp"
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  - port: 443
+    targetPort: 8443
+    protocol: TCP
+    name: https
+  selector:
+    app: kong
+
+---
+# Kong Admin Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong-admin
+  namespace: verifywise-infra
+  labels:
+    app: kong
+    component: admin
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8001
+    targetPort: 8001
+    protocol: TCP
+    name: admin
+  selector:
+    app: kong
+
+---
+# Kong Postgres Secret
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kong-postgres-secret
+  namespace: verifywise-infra
+type: Opaque
+stringData:
+  password: REPLACE_WITH_EXTERNAL_SECRET_REF
+
+---
+# HorizontalPodAutoscaler for Kong
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: kong-hpa
+  namespace: verifywise-infra
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: kong
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+# ServiceMonitor for Prometheus
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kong-metrics
+  namespace: verifywise-infra
+  labels:
+    app: kong
+spec:
+  selector:
+    matchLabels:
+      app: kong
+  endpoints:
+  - port: metrics
+    interval: 30s
+    path: /metrics
+
+---
+# Network Policy for Kong
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kong-network-policy
+  namespace: verifywise-infra
+spec:
+  podSelector:
+    matchLabels:
+      app: kong
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from: []
+    ports:
+    - protocol: TCP
+      port: 8000
+    - protocol: TCP
+      port: 8443
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-monitoring
+    ports:
+    - protocol: TCP
+      port: 8100
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-prod
+    ports:
+    - protocol: TCP
+      port: 3001
+    - protocol: TCP
+      port: 3002
+    - protocol: TCP
+      port: 3003
+    - protocol: TCP
+      port: 3004
+    - protocol: TCP
+      port: 3005
+    - protocol: TCP
+      port: 3006
+    - protocol: TCP
+      port: 3007
+    - protocol: TCP
+      port: 3008
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: verifywise-data
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53

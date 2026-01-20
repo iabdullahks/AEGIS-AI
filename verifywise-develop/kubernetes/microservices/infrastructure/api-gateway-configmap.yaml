@@ -1,0 +1,188 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-config
+  namespace: verifywise-dev
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+
+    events {
+        worker_connections 1024;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        'rt=$request_time uct="$upstream_connect_time" '
+                        'uht="$upstream_header_time" urt="$upstream_response_time"';
+
+        access_log /var/log/nginx/access.log main;
+
+        sendfile on;
+        tcp_nopush on;
+        tcp_nodelay on;
+        keepalive_timeout 65;
+        types_hash_max_size 2048;
+
+        # Rate limiting zones
+        limit_req_zone $binary_remote_addr zone=api_limit:10m rate=100r/m;
+        limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=20r/m;
+
+        # Upstream services (will be updated as services are deployed)
+        upstream auth_service {
+            server auth-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream project_service {
+            server project-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream risk_service {
+            server risk-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream model_service {
+            server model-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream policy_service {
+            server policy-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream evaluation_service {
+            server evaluation-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream notification_service {
+            server notification-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        upstream reporting_service {
+            server reporting-service.verifywise-dev.svc.cluster.local:80;
+        }
+
+        server {
+            listen 80;
+            server_name _;
+
+            # Health check endpoint
+            location /health {
+                access_log off;
+                return 200 "healthy\n";
+                add_header Content-Type text/plain;
+            }
+
+            # CORS configuration
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, X-Requested-With' always;
+            add_header 'Access-Control-Max-Age' 1728000 always;
+
+            # Handle preflight requests
+            if ($request_method = 'OPTIONS') {
+                return 204;
+            }
+
+            # Auth Service routes
+            location ~ ^/api/(auth|users) {
+                limit_req zone=auth_limit burst=10 nodelay;
+                proxy_pass http://auth_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Project Service routes
+            location ~ ^/api/(projects|assessments|tasks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://project_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Risk Service routes
+            location ~ ^/api/(risks|vendors) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://risk_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Model Service routes
+            location ~ ^/api/models {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://model_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Policy Service routes
+            location ~ ^/api/(policies|policy-templates|compliance-frameworks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://policy_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Evaluation Service routes
+            location ~ ^/api/(evaluations|test-suites|benchmarks) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://evaluation_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Notification Service routes
+            location ~ ^/api/(notifications|integrations|webhooks|automation-rules) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://notification_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Reporting Service routes
+            location ~ ^/api/(reports|dashboard|activity-logs|metrics) {
+                limit_req zone=api_limit burst=20 nodelay;
+                proxy_pass http://reporting_service;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Request-ID $request_id;
+            }
+
+            # Default route - return 404
+            location / {
+                return 404 '{"error": "Not Found"}';
+                add_header Content-Type application/json;
+            }
+        }
+    }
